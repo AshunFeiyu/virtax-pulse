@@ -24,3 +24,6 @@ video/build/
 # Internal planning notes (archived outside public repo)
 TASK_BRIEF.md
 ARCHITECTURE_AND_9DAY_PLAN.md
+
+# Local redeploy bundle (contains registry certs & prebuilt binaries)
+.redeploy-bundle/
