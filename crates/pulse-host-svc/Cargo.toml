@@ -1,0 +1,20 @@
+[package]
+name = "pulse-host-svc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+http.workspace = true
+hyper-util.workspace = true
+prost.workspace = true
+pulse-protocol = { path = "../pulse-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,29 @@
+{
+  "name": "@virtax-pulse/sdk",
+  "version": "0.1.0",
+  "description": "CoW Point lineage cost attribution, eBPF telemetry fusion, and Hibernate/Wake quota circuit-breaker for Virtax 0.1.19",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "vx-pulse": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist-test/test/pulse.test.js"
+  },
+  "dependencies": {
+    "virtax": "0.1.19"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

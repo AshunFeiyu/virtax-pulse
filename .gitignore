@@ -1,0 +1,20 @@
+# Local Virtax binaries & cluster secrets (NEVER commit!)
+.bin/
+.virtax-state/
+cluster.toml
+*.pem
+*.key
+.env
+.env.*
+
+# Build & dependency artifacts
+node_modules/
+target/
+dist/
+dist-test/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Large video masters
+*.1440p.mp4

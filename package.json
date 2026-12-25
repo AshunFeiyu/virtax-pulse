@@ -1,0 +1,20 @@
+{
+  "name": "virtax-pulse-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-intrusion eBPF metering, CoW Point lineage attribution, and Hibernate/Wake quota circuit-breaker for Virtax 0.1.19 clusters",
+  "license": "Apache-2.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@virtax-pulse/sdk && npm run build --workspace=@virtax-pulse/console",
+    "test": "npm run test --workspace=@virtax-pulse/sdk",
+    "dev:console": "npm run dev --workspace=@virtax-pulse/console",
+    "pulse": "node packages/pulse-sdk/dist-test/src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

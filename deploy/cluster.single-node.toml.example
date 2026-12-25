@@ -1,0 +1,49 @@
+# Virtax 0.1.19 Single-Node Cluster Config with VirtaxPulse Host & Guest Services
+# Replace 203.0.113.10 and enp1s0 after read-only preflight on your Vultr VX1 / KVM server.
+
+[cluster]
+ssh = "root@203.0.113.10"
+at = "203.0.113.10"
+name_servers = ["1.1.1.1", "8.8.8.8"]
+
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["203.0.113.10/32"]
+only = [{ from = 30000, to = 32767 }]
+
+[[cluster.ranges]]
+name = "hosts"
+use = "hosts"
+blocks = ["203.0.113.10/32"]
+
+[cluster.worker]
+outside = "enp1s0"
+
+# VirtaxPulse Host Service: zero-egress quota & lineage self-query endpoint on every worker
+[[cluster.host_services]]
+name = "vx-pulse-host"
+at = "10.64.255.210"
+image = "ghcr.io/ashunfeiyu/vx-pulse-host:0.1.0"
+config = { currency = "credits", default_hard_limit = 25.0 }
+
+# VirtaxPulse Guest Service: sub-50ms accounting epoch sealer across CoW Point & Hibernate hooks
+[[cluster.guest_services]]
+name = "vx-pulse-guest"
+image = "ghcr.io/ashunfeiyu/vx-pulse-guest:0.1.0"
+command = ["/bin/pulse-guest-svc"]
+hooks = ["before-capture", "after-start-from-point", "after-wake"]
+keeps = "/var/lib/virtax-pulse"
+
+[[control]]
+name = "ctl-0"
+
+[[worker]]
+name = "worker-0"
+[worker.storage.pools.local]
+file = "/var/lib/virtax/pool.img"
+size = "64GiB"
+
+[[ingress]]
+name = "ingress-0"
+addresses = ["203.0.113.10"]

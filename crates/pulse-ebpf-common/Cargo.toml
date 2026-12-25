@@ -1,0 +1,12 @@
+[package]
+name = "pulse-ebpf-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
