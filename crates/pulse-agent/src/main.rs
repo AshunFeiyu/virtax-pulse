@@ -10,12 +10,14 @@
 
 use anyhow::Result;
 use axum::{routing::get, Json, Router};
-use pulse_ebpf_common::TapFlowCounters;
+use pulse_ebpf_common::{TapFlowCounters, VmmCowFaultCounters};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     net::SocketAddr,
     path::Path,
+    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
@@ -29,6 +31,7 @@ pub struct VmmProcessMemory {
     pub shared_cow_bytes: u64,
     pub private_dirty_bytes: u64,
     pub cpu_time_ns: u64,
+    pub cow_kprobe_counters: Option<VmmCowFaultCounters>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,8 +105,112 @@ pub fn extract_machine_id_hint(cmdline: &str) -> Option<String> {
     None
 }
 
+fn read_pinned_vmm_cow_map() -> HashMap<u32, VmmCowFaultCounters> {
+    let mut map = HashMap::new();
+    let pin = "/sys/fs/bpf/virtax-pulse/vmm_cow_counters";
+    if !Path::new(pin).exists() {
+        return map;
+    }
+    let Ok(out) = Command::new("bpftool")
+        .args(["map", "dump", "pinned", pin, "-j"])
+        .output()
+    else {
+        return map;
+    };
+    if !out.status.success() {
+        return map;
+    }
+    let Ok(entries) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
+        return map;
+    };
+    for entry in entries {
+        let Some(fmt) = entry.get("formatted") else { continue };
+        let Some(pid) = fmt.get("key").and_then(|v| v.as_u64()).map(|v| v as u32) else {
+            continue;
+        };
+        let Some(val) = fmt.get("value") else { continue };
+        if let Ok(counters) = serde_json::from_value::<VmmCowFaultCounters>(val.clone()) {
+            map.insert(pid, counters);
+        }
+    }
+    map
+}
+
+fn read_pinned_tap_map() -> HashMap<u32, TapFlowCounters> {
+    let mut map = HashMap::new();
+    let pin = "/sys/fs/bpf/virtax-pulse/tap_counters";
+    if !Path::new(pin).exists() {
+        return map;
+    }
+    let Ok(out) = Command::new("bpftool")
+        .args(["map", "dump", "pinned", pin, "-j"])
+        .output()
+    else {
+        return map;
+    };
+    if !out.status.success() {
+        return map;
+    }
+    let Ok(entries) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
+        return map;
+    };
+    for entry in entries {
+        let Some(fmt) = entry.get("formatted") else { continue };
+        let Some(ifidx) = fmt.get("key").and_then(|v| v.as_u64()).map(|v| v as u32) else {
+            continue;
+        };
+        let Some(val) = fmt.get("value") else { continue };
+        if let Ok(counters) = serde_json::from_value::<TapFlowCounters>(val.clone()) {
+            map.insert(ifidx, counters);
+        }
+    }
+    map
+}
+
+/// Auto-attaches pinned `pulse_tap_tx` / `pulse_tap_rx` TC_ACT_PIPE classifiers onto any new `virtax-x*` tap.
+fn ensure_tap_tc_attached(iface: &str) {
+    let tx_pin = "/sys/fs/bpf/virtax-pulse/pulse_tap_tx";
+    let rx_pin = "/sys/fs/bpf/virtax-pulse/pulse_tap_rx";
+    if !Path::new(tx_pin).exists() {
+        return;
+    }
+    let _ = Command::new("tc")
+        .args(["qdisc", "add", "dev", iface, "clsact"])
+        .output();
+
+    if let Ok(existing) = Command::new("tc")
+        .args(["filter", "show", "dev", iface, "ingress"])
+        .output()
+    {
+        if !String::from_utf8_lossy(&existing.stdout).contains("pulse_tap_tx") {
+            let _ = Command::new("tc")
+                .args([
+                    "filter", "add", "dev", iface, "ingress", "prio", "1", "bpf", "da", "pinned",
+                    tx_pin,
+                ])
+                .output();
+        }
+    }
+    if Path::new(rx_pin).exists() {
+        if let Ok(existing) = Command::new("tc")
+            .args(["filter", "show", "dev", iface, "egress"])
+            .output()
+        {
+            if !String::from_utf8_lossy(&existing.stdout).contains("pulse_tap_rx") {
+                let _ = Command::new("tc")
+                    .args([
+                        "filter", "add", "dev", iface, "egress", "prio", "1", "bpf", "da",
+                        "pinned", rx_pin,
+                    ])
+                    .output();
+            }
+        }
+    }
+}
+
 fn collect_vmm_processes() -> Vec<VmmProcessMemory> {
     let mut out = Vec::new();
+    let cow_map = read_pinned_vmm_cow_map();
     let Ok(entries) = fs::read_dir("/proc") else {
         return out;
     };
@@ -118,7 +225,7 @@ fn collect_vmm_processes() -> Vec<VmmProcessMemory> {
             continue;
         };
         let cmdline = String::from_utf8_lossy(&raw_cmd);
-        if !cmdline.contains("virtax-vmm") {
+        if !cmdline.contains("virtax-vmm") || cmdline.contains("pgrep") {
             continue;
         }
 
@@ -146,6 +253,7 @@ fn collect_vmm_processes() -> Vec<VmmProcessMemory> {
             shared_cow_bytes,
             private_dirty_bytes,
             cpu_time_ns,
+            cow_kprobe_counters: cow_map.get(&pid).copied(),
         });
     }
     out
@@ -153,6 +261,7 @@ fn collect_vmm_processes() -> Vec<VmmProcessMemory> {
 
 fn collect_tap_interfaces() -> Vec<TapInterfaceTelemetry> {
     let mut out = Vec::new();
+    let tap_map = read_pinned_tap_map();
     let Ok(entries) = fs::read_dir("/sys/class/net") else {
         return out;
     };
@@ -163,13 +272,19 @@ fn collect_tap_interfaces() -> Vec<TapInterfaceTelemetry> {
             continue;
         }
         let path = entry.path();
-        // Virtax tap devices expose `tun_flags` in sysfs or start with `vx` / `virtax` / `tap`
-        let is_tap = path.join("tun_flags").exists()
+        // Virtax tap devices are named `virtax-x<hex>` and expose `tun_flags` in sysfs
+        let is_vm_tap = iface.starts_with("virtax-x");
+        let is_tap = is_vm_tap
+            || path.join("tun_flags").exists()
             || iface.starts_with("vx")
             || iface.starts_with("virtax")
             || iface.starts_with("tap");
         if !is_tap {
             continue;
+        }
+
+        if is_vm_tap {
+            ensure_tap_tc_attached(&iface);
         }
 
         let read_u64 = |rel: &str| -> u64 {
@@ -179,15 +294,18 @@ fn collect_tap_interfaces() -> Vec<TapInterfaceTelemetry> {
                 .unwrap_or(0)
         };
 
+        let ifindex = read_u64("ifindex") as u32;
+        let ebpf_counters = tap_map.get(&ifindex).copied();
+
         out.push(TapInterfaceTelemetry {
             name: iface,
-            ifindex: read_u64("ifindex") as u32,
+            ifindex,
             rx_bytes: read_u64("statistics/rx_bytes"),
             tx_bytes: read_u64("statistics/tx_bytes"),
             rx_packets: read_u64("statistics/rx_packets"),
             tx_packets: read_u64("statistics/tx_packets"),
-            ebpf_attached: Path::new("/sys/fs/bpf/virtax-net").exists(),
-            ebpf_counters: None,
+            ebpf_attached: Path::new("/sys/fs/bpf/virtax-pulse").exists(),
+            ebpf_counters,
         });
     }
     out

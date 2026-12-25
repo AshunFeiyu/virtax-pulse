@@ -3,12 +3,15 @@
 
 use aya_ebpf::{
     bindings::TC_ACT_PIPE,
-    helpers::bpf_ktime_get_ns,
-    macros::{classifier, map},
-    maps::{PerCpuHashMap, RingBuf},
-    programs::TcContext,
+    helpers::{bpf_get_current_pid_tgid, bpf_ktime_get_ns},
+    macros::{classifier, kprobe, map},
+    maps::{HashMap, PerCpuHashMap, RingBuf},
+    programs::{ProbeContext, TcContext},
 };
-use pulse_ebpf_common::{classify_virtax_dst_ipv4, FlowSampleEvent, TapFlowCounters, VirtaxTrafficClass};
+use pulse_ebpf_common::{
+    classify_virtax_dst_ipv4, FlowSampleEvent, TapFlowCounters, VirtaxTrafficClass,
+    VmmCowFaultCounters,
+};
 
 const ETH_P_IP: u16 = 0x0800;
 const ETH_HDR_LEN: usize = 14;
@@ -21,8 +24,54 @@ const TCP_FLAG_ACK: u8 = 0x10;
 static TAP_COUNTERS: PerCpuHashMap<u32, TapFlowCounters> =
     PerCpuHashMap::with_max_entries(4096, 0);
 
+/// Keyed by `virtax-vmm` userspace TGID (`pid` in userspace `/proc/<pid>`), counting
+/// exact CoW dirty page splits and shared `Point` page faults inside `virtax_host.ko`!
+#[map]
+static VMM_COW_COUNTERS: HashMap<u32, VmmCowFaultCounters> =
+    HashMap::with_max_entries(2048, 0);
+
 #[map]
 static FLOW_EVENTS: RingBuf = RingBuf::with_byte_size(256 * 1024, 0);
+
+/// Fires inside `virtax_host.ko` whenever a running microVM writes to a read-only CoW
+/// `Point` page, breaking sharing and allocating an exclusive 4 KiB dirty page!
+#[kprobe]
+pub fn pulse_virtax_mkwrite(_ctx: ProbeContext) -> u32 {
+    let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let mut cur = match unsafe { VMM_COW_COUNTERS.get(&tgid) } {
+        Some(v) => *v,
+        None => VmmCowFaultCounters::default(),
+    };
+    cur.mkwrite_cow_splits = cur.mkwrite_cow_splits.saturating_add(1);
+    let _ = VMM_COW_COUNTERS.insert(&tgid, &cur, 0);
+    0
+}
+
+/// Fires inside `virtax_host.ko` on guest memory page faults (`virtax_memory_fault`).
+#[kprobe]
+pub fn pulse_virtax_fault(_ctx: ProbeContext) -> u32 {
+    let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let mut cur = match unsafe { VMM_COW_COUNTERS.get(&tgid) } {
+        Some(v) => *v,
+        None => VmmCowFaultCounters::default(),
+    };
+    cur.memory_faults = cur.memory_faults.saturating_add(1);
+    let _ = VMM_COW_COUNTERS.insert(&tgid, &cur, 0);
+    0
+}
+
+/// Fires inside `virtax_host.ko` when mapping shared `Point` memory pages (`virtax_memory_map_pages`).
+#[kprobe]
+pub fn pulse_virtax_map_pages(_ctx: ProbeContext) -> u32 {
+    let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let mut cur = match unsafe { VMM_COW_COUNTERS.get(&tgid) } {
+        Some(v) => *v,
+        None => VmmCowFaultCounters::default(),
+    };
+    cur.map_pages_calls = cur.map_pages_calls.saturating_add(1);
+    let _ = VMM_COW_COUNTERS.insert(&tgid, &cur, 0);
+    0
+}
 
 #[inline(always)]
 fn ptr_at<T>(ctx: &TcContext, offset: usize) -> Result<*const T, ()> {

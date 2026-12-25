@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { control } from "virtax/testing";
 import { ClusterPulseEngine, runForkStormVerification } from "./engine.js";
+import { runLiveHardwareBenchmark } from "./live_bench.js";
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
@@ -120,9 +121,23 @@ async function main(): Promise<void> {
     await cmdVerify(rest);
   } else if (sub === "status") {
     await cmdStatus(rest);
+  } else if (sub === "live-bench") {
+    const host = process.env["VIRTAX_API"] ?? "45.77.139.14";
+    const apiKey = process.env["VIRTAX_API_KEY"];
+    if (!apiKey) {
+      throw new Error("VIRTAX_API_KEY environment variable is required for live-bench");
+    }
+    const keepLive = rest.includes("--keep-live");
+    const report = await runLiveHardwareBenchmark({
+      sshHost: host,
+      apiKey,
+      forkCount: 8,
+      keepLive,
+    });
+    console.log(JSON.stringify(report, null, 2));
   } else {
     console.log(
-      "Usage:\n  vx-pulse verify [--live] [--forks=8] [--json]\n  vx-pulse status [--json]",
+      "Usage:\n  vx-pulse verify [--live] [--forks=8] [--json]\n  vx-pulse status [--json]\n  vx-pulse live-bench [--keep-live]",
     );
   }
 }

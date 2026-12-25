@@ -23,6 +23,20 @@ pub struct TapFlowCounters {
     pub tcp_syn_packets: u64,
 }
 
+/// Per-`virtax-vmm` TGID CoW page-fault counters hooked directly on `virtax_host.ko`
+/// kernel functions (`virtax_memory_mkwrite`, `virtax_memory_fault`, `virtax_memory_map_pages`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
+pub struct VmmCowFaultCounters {
+    /// CoW write faults (`virtax_memory_mkwrite`) splitting a shared `Point` page into a private dirty page!
+    pub mkwrite_cow_splits: u64,
+    /// Total memory faults (`virtax_memory_fault`) resolved by `virtax_host.ko`.
+    pub memory_faults: u64,
+    /// Bulk page-mapping operations (`virtax_memory_map_pages`) for shared read-only `Point` layers.
+    pub map_pages_calls: u64,
+}
+
 /// High-rate or anomalous flow sample pushed over BPF RingBuf (`FLOW_EVENTS`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
