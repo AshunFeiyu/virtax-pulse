@@ -1,97 +1,97 @@
 WEBVTT
 
 1
-00:00:00.577 --> 00:00:05.523
+00:00:00.564 --> 00:00:05.549
 Forking nine microVMs from a Virtax Point provisions 4.5 gigabytes,
 
 2
-00:00:05.827 --> 00:00:10.582
-yet consumes just 260 megabytes of physical host RAM.
+00:00:05.880 --> 00:00:11.411
+yet consumes just 213 megabytes of host virtax-vmm Pss.
 
 3
-00:00:11.228 --> 00:00:17.582
-Naive billing overcharges 17.7x — VirtaxPulse meters true CoW pages
+00:00:12.081 --> 00:00:18.212
+Per-VM billing overcharges 21.6x — VirtaxPulse reconciles real smaps
 
 4
-00:00:17.583 --> 00:00:23.312
-and freezes quota breaches in milliseconds via Linux 7.0 eBPF.
+00:00:18.213 --> 00:00:25.113
+and freezes quota breaches in 1.16 seconds via Linux 7.0 eBPF.
 
 5
-00:00:24.776 --> 00:00:31.893
-On the Linux 7.0 worker, 169-byte JIT kprobes hook virtax_memory_mkwrite,
+00:00:26.600 --> 00:00:31.888
+On the Linux 7.0 worker, virtax-vmm-filtered kprobes hook mkwrite,
 
 6
-00:00:32.276 --> 00:00:37.992
-counting exact CoW page splits alongside TC_ACT_PIPE tap filters.
+00:00:32.245 --> 00:00:37.698
+while tcx TCX_NEXT tap probes count traffic before Virtax redirects.
 
 7
-00:00:38.665 --> 00:00:44.046
-Inside each microVM, our static Rust GuestService seals five epochs
+00:00:38.377 --> 00:00:43.112
+Inside each fork, our static Rust GuestService refreshes identity,
 
 8
-00:00:44.047 --> 00:00:48.249
-across Point capture, CoW fork entropy reseed, and wake.
+00:00:43.561 --> 00:00:47.857
+linking all five epochs back to the real root machine and Point.
 
 9
-00:00:48.928 --> 00:00:57.544
-Meanwhile HostService at 10.64.255.210 authenticates callers via WhoIs,
+00:00:48.483 --> 00:00:56.678
+Meanwhile HostService at 10.64.255.210 authenticates via WhoIs,
 
 10
-00:00:57.757 --> 00:01:01.591
-staying reachable even when external egress is completely locked.
+00:00:57.009 --> 00:01:00.804
+serving Bearer-synced quota receipts even under zero egress.
 
 11
-00:01:03.145 --> 00:01:12.906
+00:01:02.353 --> 00:01:11.837
 Here is our live Amsterdam Virtax 0.1.19 cluster at 45.77.139.14,
 
 12
-00:01:13.329 --> 00:01:18.150
-running a nine-VM CoW tree with fork-8 frozen at zero RAM.
+00:01:12.037 --> 00:01:17.411
+streaming zero-synthetic smaps_rollup Pss and real tcx tap bytes.
 
 13
-00:01:18.805 --> 00:01:24.079
-Clicking Top-Up and Host Wakes re-arms TLS routing and wakes fork-8,
+00:01:18.085 --> 00:01:23.255
+Clicking Re-Arm Route and Wake re-binds Host routing and wakes fork-8,
 
 14
-00:01:24.568 --> 00:01:28.047
-advancing its in-memory GuestService receipt to epoch five.
+00:01:23.704 --> 00:01:28.670
+advancing its GuestService receipt to epoch five in 1.37 seconds.
 
 15
-00:01:28.721 --> 00:01:33.535
-Triggering Enforce Hibernate first detaches Host Route to block TLS bots,
+00:01:29.321 --> 00:01:33.069
+Clicking Detach Route and Hibernate removes the public route first,
 
 16
-00:01:33.827 --> 00:01:39.135
-then freezes fork-8 back into the pool in 1.49 seconds.
+00:01:33.190 --> 00:01:38.906
+then freezes fork-8 to zero worker RAM in 1.16 seconds.
 
 17
-00:01:40.699 --> 00:01:45.683
-Five-run A/B benchmarks confirm 8.22 gigabits east-west throughput
+00:01:40.393 --> 00:01:46.194
+Twenty-run A/B benchmarks measure 8.88 gigabits east-west TCP,
 
 18
-00:01:45.975 --> 00:01:50.809
-and just 0.8 percent memory write overhead under active kprobes.
+00:01:46.525 --> 00:01:52.596
+within 0.6 percent of baseline while counting 5.01 gigabytes in BPF.
 
 19
-00:01:51.472 --> 00:01:56.075
-Operators tune soft egress and hard hibernate budgets in real time,
+00:01:53.248 --> 00:01:57.615
+Operators tune soft egress and hard freeze budgets in real time,
 
 20
-00:01:56.459 --> 00:02:01.148
+00:01:57.998 --> 00:02:02.596
 exporting ready-to-run cluster.toml service blocks in one click.
 
 21
-00:02:02.613 --> 00:02:07.098
-Every claim is reproducible: bpftool confirms five JITed kernel probes,
+00:02:04.053 --> 00:02:08.630
+Every figure is reproducible: bpftool confirms five unique programs,
 
 22
-00:02:07.284 --> 00:02:13.579
-and external HTTPS requests auto-wake hibernated VMs in 1.22 seconds.
+00:02:08.948 --> 00:02:14.335
+with zero byte drift against proc smaps_rollup across nine microVMs.
 
 23
-00:02:14.244 --> 00:02:18.913
-Nine automated Rust and TypeScript virtax-testing suites pass offline.
+00:02:14.988 --> 00:02:19.407
+Eighteen Rust and TypeScript tests pass offline with zero secrets.
 
 24
-00:02:19.204 --> 00:02:24.104
-VirtaxPulse: true CoW metering and instant circuit-breaking for Virtax.
+00:02:19.685 --> 00:02:24.204
+VirtaxPulse: real CoW metering and circuit-breaking for Virtax.

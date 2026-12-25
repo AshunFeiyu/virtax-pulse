@@ -14,63 +14,67 @@
 ### Repository URL
 `https://github.com/AshunFeiyu/virtax-pulse`
 
-### Video URL (`2:25`, under the `3:00` limit)
-- Primary (after uploading `demo-youtube-1440p.mp4` to YouTube): `https://www.youtube.com/watch?v=YOUR_VIDEO_ID`
-- Direct Openable MP4 Mirror (live now with HTTP 206 Range streaming): `http://45.77.139.14:8088/demo.mp4`
+### Video URL (under the `3:00` limit)
+- Direct Fast-Streaming `1080p` MP4 (live now, HTTP `206` Range): `http://45.77.139.14:8088/demo.mp4`
+- GitHub Repository Mirror: `https://github.com/AshunFeiyu/virtax-pulse/blob/main/apps/pulse-console/public/demo.mp4`
+- Optional YouTube VP9 Upload: upload local gitignored `demo-youtube-1440p.mp4` (`2560x1440 @ 30fps`) as Public or Unlisted and paste the resulting watch URL into the portal if preferred.
 
 ### Live Demo URL
-`http://45.77.139.14:8088/`
+`http://45.77.139.14:8088/` (Judge Action PIN for toggling `pulse-fork-8`: `virtax-0119`)
 
 ### Project Description / Notes for Judges
 
-VirtaxPulse adds zero-intrusion CO-RE BTF eBPF metering, Copy-on-Write (`Point` and Disk) lineage cost attribution, and a 3-stage `Machine/Hibernate` + `Host --wakes` quota circuit-breaker to Virtax `0.1.19` without modifying `virtax-worker`, `virtax_host.ko`, or standard OCI guest images.
+VirtaxPulse adds CO-RE BTF eBPF metering, Copy-on-Write (`Point`) memory attribution reconciled directly against host `/proc/<vmm>/smaps_rollup` `Pss`, and a cumulative 3-stage `Machine/Hibernate` + `Host --wakes` circuit-breaker to Virtax `0.1.19` without modifying `virtax-worker`, `virtax_host.ko`, or standard OCI guest images.
 
-1. Kernel CO-RE BTF Dataplane (`crates/pulse-ebpf`, `crates/pulse-agent`): Hooks `virtax_host.ko` (`ABI 2`) exported symbols (`virtax_memory_mkwrite`, `virtax_memory_fault`, `virtax_memory_map_pages`) via 169-byte JITed x86_64 `kprobe` programs alongside `TC_ACT_PIPE` tap classifiers on `virtax-x*` interfaces, leaving `/sys/fs/bpf/virtax-net` (34 pinned maps) untouched. Five-run A/B benchmarks on our live Amsterdam Linux `7.0.0-56-generic` cluster (`45.77.139.14`) measure `8.221 Gbps` East-West TCP throughput (vs `8.057 Gbps` baseline) and `+0.80%` memory page-write latency (`26.48 ms` vs `26.27 ms`).
-2. Physical Conservation CoW Attribution (`packages/pulse-sdk`): Joins Raft `Cluster/Events` `Point` lineage with host `/proc/vmm/smaps_rollup` `Pss` (`260.5 MiB` physical RAM across nine `512 MiB` CoW microVMs = `17.7x` savings; `459.7 MiB` across 18 microVMs = `20.0x`), eliminating per-VM double-billing while charging dirty page splits exclusively.
-3. Native `HostService` and 5-Epoch `GuestService` (`crates/pulse-host-svc`, `crates/pulse-guest-svc`): Static `musl` Rust OCI services registered in `cluster.toml`. `vx-pulse-host` (`10.64.255.210`) authenticates calling VMs via `/virtax.cluster.Hosted/WhoIs` in `2.30 ms` even under zero-egress lockdown (`deny 0.0.0.0/0`). `vx-pulse-guest` implements `virtax.init.Guest` across `Configure`, `before-capture`, `after-start-from-point` (reseeding `/dev/urandom` branch entropy), and `after-wake` (measuring exact hibernation milliseconds in cloned CoW RAM).
-4. Three-Stage Native Circuit-Breaker: Escalates from `Machine/SetEgress` (`377.4 ms`) to `Host/Route` + `Port/Route` detach (preventing public Certificate Transparency scanners from waking breached `Host --wakes` VMs) to `Machine/Hibernate` (`1.49 s`, freeing worker RAM to `0 MiB`), then re-arms `Host --wakes` upon top-up (`1.22 s` HTTPS auto-wake).
+1. Kernel CO-RE BTF Dataplane (`crates/pulse-ebpf`, `crates/pulse-agent`): Five unique JITed eBPF programs (`GPL-2.0-only`). Three `425 B` kprobes (`virtax_memory_mkwrite`, `virtax_memory_fault`, `virtax_memory_map_pages`) filter callers by `task->group_leader->comm == "virtax-vmm"`, while `pulse_tap_tx` (`477 B`, `tcx/ingress`) and `pulse_tap_rx` (`208 B`, `tcx/egress`) return `TCX_NEXT` ahead of Virtax's `at_the_machine` redirector. Twenty-run (+2 warm-up) A/B benchmarks on Amsterdam Linux `7.0.0-56-generic` (`45.77.139.14`) measure `8.879 Gbps` vs `8.935 Gbps` East-West TCP (`-0.63%`, 95% CI `[-4.39%, +4.62%]`), verify `121,232` packets / `5,376,716,472 B` (`5.01 GiB`) identically across TX and RX in `tap_counters`, and honestly report `+6.10%` (`+0.77 ms`, CI `[+4.53%, +7.73%]`) warm `128 MiB` write overhead from the `comm` read.
+2. Zero-Drift `smaps_rollup` CoW Attribution (`packages/pulse-sdk`): Joins each `virtax-vmm` PID 1:1 via `/proc/<pid>/fdinfo/*` and `VIRTAX_TAPS` (`ifindex -> guest_ipv4`). Post-fork 9 × `512 MiB` snapshot (`BENCHMARK_LIVE_RESULTS.json`) measures `213.1 MiB` `Pss` vs `4.50 GiB` provisioned (`21.62x`, `0 B` drift; `187.1 MiB` / `24.63x` while `pulse-fork-8` is hibernated), plus sparse `pool.img` allocation (`522.3 MiB / 80.00 GiB`).
+3. Native `HostService` and Fork-Aware 5-Epoch `GuestService` (`crates/pulse-host-svc`, `crates/pulse-guest-svc`): Static `musl` Rust services in `cluster.toml`. `vx-pulse-host` (`10.64.255.210`) serves `/virtax.cluster.Hosted/WhoIs` (`1.127 ms` median) and enforces Bearer auth (`HTTP 401`) on `POST /v1/quotas/sync`, returning live `THROTTLE_EGRESS` quota receipts under zero-egress lockdown (`deny 0.0.0.0/0`). `vx-pulse-guest` refreshes `machine_id` via `WhoIs` on fork startup, linking all 5 epochs on `mch_55a476473e7eeca9548d` back to root `mch_19cc1ca41e11bf25310a` and `pnt_995b1c7ebe8c9d28d0e6` (`hibernation_duration_ms: 4899`).
+4. Cumulative 3-Stage Circuit-Breaker & Hardened Gateway: Even on a direct `NORMAL` -> `HIBERNATE_FREEZE` jump, the SDK executes `Machine/SetEgress` (`637.7 ms`) -> `Host/Route` + `Port/Route` detach (`494.3 ms`) -> `Machine/Hibernate` (`1,160.9 ms`, `0 MiB` worker RAM), persisting detached route IDs in machine labels for restart-resilient `replenishAndWake` (`1,373.2 ms`). The public console (`deploy/serve_console.py`) returns zero synthetic fields, `404` JSON on unknown paths, `400` on malformed JSON, and requires `X-Pulse-Pin: virtax-0119` for live mutations.
 
-Live cluster console: `http://45.77.139.14:8088/` (raw kernel telemetry JSON: `http://45.77.139.14:8088/api/live`). Offline zero-secret verification: `npm install && npm test && cargo test --workspace` (`9/9` automated suites pass in under `2s`).
+Live console: `http://45.77.139.14:8088/` · Health: `http://45.77.139.14:8088/api/health` · Raw telemetry: `http://45.77.139.14:8088/api/live`. Offline zero-secret audit: `npm install && npm test && cargo test --workspace` (`18` automated tests: `7` TypeScript + `11` Rust).
 
 ---
 
-## 2. YouTube Upload Metadata (Zero Angle Brackets — Safe to Paste Directly)
+## 2. YouTube Upload Metadata (Zero Angle Brackets)
 
-Upload the gitignored 2K master `demo-youtube-1440p.mp4` (`2560x1440 @ 30fps`) as **Public** or **Unlisted** so YouTube encodes with the sharp **VP9** codec, and optionally attach `apps/pulse-console/public/demo.vtt` as English subtitles.
+Upload local gitignored `demo-youtube-1440p.mp4` (`2560x1440 @ 30fps`) as **Public** or **Unlisted** so YouTube allocates **VP9**, and optionally attach `apps/pulse-console/public/demo.vtt`.
 
 ### YouTube Title
-`VirtaxPulse: CoW Point eBPF Metering & Native Hibernate Circuit-Breaker on Virtax 0.1.19`
+`VirtaxPulse: Real smaps_rollup CoW Metering & tcx eBPF Circuit-Breaker on Virtax 0.1.19`
 
 ### YouTube Description
 ```text
-VirtaxPulse brings zero-intrusion Linux 7.0 CO-RE BTF eBPF metering, Copy-on-Write Point lineage cost attribution, and a 3-stage Machine/Hibernate + Host --wakes quota circuit-breaker to Virtax 0.1.19.
+VirtaxPulse adds Linux 7.0 CO-RE BTF eBPF metering, Copy-on-Write Point memory attribution reconciled against proc smaps_rollup Pss, and a cumulative 3-stage Machine/Hibernate + Host --wakes circuit-breaker to Virtax 0.1.19.
 
-Live Amsterdam Virtax 0.1.19 Cluster Console: http://45.77.139.14:8088/
+Live Amsterdam Virtax 0.1.19 Console (PIN: virtax-0119): http://45.77.139.14:8088/
 Live Kernel eBPF & smaps_rollup JSON API: http://45.77.139.14:8088/api/live
-Source Repository (Apache-2.0): https://github.com/AshunFeiyu/virtax-pulse
+Source Repository (Apache-2.0 / GPL-2.0-only eBPF): https://github.com/AshunFeiyu/virtax-pulse
 
-Key Engineering Measurements on Live Hardware (45.77.139.14, AMD EPYC-Turin, Linux 7.0.0-56-generic):
-- 17.7x to 20.0x CoW RAM attribution accuracy (260.5 MiB true virtax-vmm Pss vs 4.50 GiB naive provisioned across 9 forked microVMs)
-- +0.80% memory write latency overhead under active 169-byte JITed kprobe/virtax_memory_mkwrite probes, with 8.22 Gbps East-West TCP throughput under TC_ACT_PIPE tap filters
-- 5-epoch CoW RAM state continuity inside vx-pulse-guest (Configure → before-capture → after-start-from-point → Hibernate before-capture → after-wake)
-- 2.30 ms zero-egress caller authentication at 10.64.255.210 via virtax.cluster.Hosted/WhoIs
-- Stage-2 Host/Route detach before Machine/Hibernate (0 MiB worker RAM in 1.49s) + 1.22s external HTTPS Host --wakes recovery
+Verified Measurements on Live Hardware (45.77.139.14, AMD EPYC-Turin, Linux 7.0.0-56-generic):
+- 21.62x CoW RAM attribution (213.1 MiB virtax-vmm Pss vs 4.50 GiB provisioned, 0 B drift; 24.63x with fork-8 hibernated)
+- n=20 (+2 warm-up) A/B eBPF benchmark across 5 unique JITed programs: 8.88 vs 8.94 Gbps East-West TCP (-0.63%, CI -4.39% to +4.62%), 5.01 GiB counted identically on TX and RX in tap_counters, +6.10% warm 128 MiB write latency from kprobe comm filter
+- 5-epoch fork-aware vx-pulse-guest lineage refreshing machine_id via WhoIs (mch_55a476473e7eeca9548d forked from mch_19cc1ca41e11bf25310a, hibernation_duration_ms: 4899)
+- Bearer-authenticated HostService /v1/quotas/sync (HTTP 401 guard) + THROTTLE_EGRESS quota receipts under deny 0.0.0.0/0
+- 18 offline automated tests (7 TypeScript + 11 Rust) with zero credentials
 
 Chapters:
-0:00 Act 1 — 17.7x CoW Overbilling Problem & VirtaxPulse Thesis
-0:24 Act 2 — Under the Hood: virtax_host.ko eBPF, 5-Epoch Guest Hooks & Hosted/WhoIs
-1:02 Act 3A — Live Amsterdam Cluster: HTTPS Host --wakes & Stage-3 Hibernate
-1:40 Act 3B — A/B eBPF Overhead Telemetry & Live cluster.toml Policy Composer
-2:02 Act 4 — Live bpftool Kernel Proof & 9/9 Zero-Secret Automated Tests
+0:00 Act 1 — 21.6x CoW Overbilling Problem & VirtaxPulse Thesis
+0:24 Act 2 — Under the Hood: virtax-vmm kprobes, tcx TCX_NEXT & Fork-Aware Guest Hooks
+1:00 Act 3A — Live Amsterdam Cluster: PIN-Protected Host --wakes & Hibernate
+1:36 Act 3B — n=20 A/B eBPF Overhead Telemetry & Live cluster.toml Policy Composer
+1:58 Act 4 — Live bpftool Proof (5 Unique Progs) & 18/18 Zero-Secret Automated Tests
 ```
 
 ---
 
-## 3. Final Pre-Submit Checklist
+## 3. Pre-Submit Checklist
 
+- [x] Deploy live Virtax `0.1.19` Amsterdam cluster (`45.77.139.14:8088`) with zero-synthetic telemetry and PIN-protected mutations (`virtax-0119`)
+- [x] Verify `5` unique JITed eBPF programs (`0` duplicates), `9/9` `tcx` tap attachments with live counters, `0 B` `smaps_rollup` drift, and `n=20` A/B benchmark JSON committed
+- [x] Pass `18` automated tests (`7` TypeScript + `11` Rust) offline with zero secrets and clean-clone check
+- [x] Strip internal docs (`TASK_BRIEF.md`, `ARCHITECTURE_AND_9DAY_PLAN.md`) and personal paths from tracked files
 - [ ] Register team email at `https://virtax.dev/hackathon/#register`
 - [ ] Star `https://github.com/boxd-sh/virtax` from your GitHub account
 - [ ] Join `#virtax-hackathon` on the boxd Discord (`https://discord.gg/ka46ermEUB`)
-- [ ] Confirm public GitHub push to `https://github.com/AshunFeiyu/virtax-pulse`
-- [ ] Upload `demo-youtube-1440p.mp4` to YouTube and paste canonical `https://www.youtube.com/watch?v=...` URL (or direct `http://45.77.139.14:8088/demo.mp4` link) into `https://virtax.dev/hackathon/submit/`
-- [ ] Keep Vultr Amsterdam `45.77.139.14` online throughout judging (`2027-01-03` onward) so Virtax engineers can test the live cluster directly
+- [ ] (Optional) Upload `demo-youtube-1440p.mp4` to YouTube for VP9 playback and submit form at `https://virtax.dev/hackathon/submit/`
+- [ ] Keep Vultr Amsterdam `45.77.139.14` online throughout judging (`2027-01-03` onward)

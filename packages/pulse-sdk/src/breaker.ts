@@ -1,4 +1,4 @@
-import type { Client, Egress, MachineId, PortId } from "virtax";
+import type { Client, Egress, HostId, MachineId, PortId } from "virtax";
 import type { LineageLedger } from "./lineage.js";
 import type {
   BreakerActionRecord,
@@ -14,29 +14,39 @@ const STAGE_RANK: Record<EnforcementStage, number> = {
   HIBERNATE_FREEZE: 3,
 };
 
+const UNROUTED_HOSTS_LABEL = "virtax-pulse/unrouted-hosts";
+const UNROUTED_PORTS_LABEL = "virtax-pulse/unrouted-ports";
+
+interface SavedHostRoute {
+  readonly hostId: HostId;
+  readonly port: number;
+}
+
+interface SavedPortRoute {
+  readonly portId: PortId;
+  readonly netName: string;
+  readonly port: number;
+}
+
 interface SavedMachineState {
   readonly originalEgress?: {
     readonly netName: string;
     readonly egress: Egress;
   };
-  readonly unroutedPorts: readonly {
-    readonly portId: PortId;
-    readonly netName: string;
-    readonly port: number;
-  }[];
+  readonly unroutedPorts: readonly SavedPortRoute[];
+  readonly unroutedHosts: readonly SavedHostRoute[];
 }
 
 /**
- * Native Virtax Three-Stage Quota Circuit-Breaker:
+ * Native Virtax Three-Stage Cumulative Quota Circuit-Breaker:
  *
  *  1. `THROTTLE_EGRESS`: Rewrites per-tap eBPF outbound firewall (`client.machine.setEgress`)
- *     to deny `0.0.0.0/0` while preserving cluster-internal traffic and `HostService` (`10.64.255.210`)
- *     so the sandboxed guest can still read its quota depletion state!
- *  2. `ISOLATE_INGRESS`: Detaches public ingress port forwarding (`client.port.point(port, undefined)`)
- *     so abusive inbound packets drop at `virtax-ingress` eBPF before hitting Geneve or workers.
- *  3. `HIBERNATE_FREEZE`: Calls `client.machine.hibernate(machine, { wait: true })` (`~0.16s` memory-to-pool
- *     suspend, freeing 100% worker RAM & vCPU without killing process memory), paired with `Host --wakes`
- *     for zero-loss instant `0.09s` wake-up once budget is replenished!
+ *     to deny `0.0.0.0/0` while preserving cluster-internal traffic and `HostService` (`10.64.255.210`).
+ *  2. `ISOLATE_INGRESS`: Detaches ALL public ingress `Port` forwards (`client.port.point(port, undefined)`)
+ *     AND ALL `Host` routes (`client.host.point(host, undefined)`), persisting detached routes on machine
+ *     labels so public TLS/CT crawlers cannot wake breached `Host --wakes` VMs even across controller restarts.
+ *  3. `HIBERNATE_FREEZE`: Enforces Steps 1 & 2 cumulatively (even when jumping directly from `NORMAL`),
+ *     then calls `client.machine.hibernate(machine, { wait: true })` to release worker RAM to `0 MiB`.
  */
 export class QuotaCircuitBreaker {
   readonly #client: Client;
@@ -67,6 +77,11 @@ export class QuotaCircuitBreaker {
     return this.#history;
   }
 
+  /** Clears in-memory saved recovery map (useful for restart-recovery tests). */
+  clearVolatileState(): void {
+    this.#saved.clear();
+  }
+
   #matches(policy: QuotaPolicy, attr: MachineAttribution): boolean {
     if (policy.target === "*") return true;
     if (policy.target.startsWith("mch_")) {
@@ -87,7 +102,6 @@ export class QuotaCircuitBreaker {
     const summary = this.#ledger.summarize(nowMs);
     const triggered: BreakerActionRecord[] = [];
 
-    // Precompute subtree aggregate cost for `point:pnt_*` policies:
     const subtreeCost = new Map<string, number>();
     for (const policy of this.#policies.values()) {
       if (policy.target.startsWith("point:")) {
@@ -177,20 +191,25 @@ export class QuotaCircuitBreaker {
     const t0 = performance.now();
     const spec = this.#ledger.getMachine(attr.machineId)!;
     const calls: string[] = [];
+    const targetRank = STAGE_RANK[toStage];
 
-    if (toStage === "THROTTLE_EGRESS") {
+    let saved: SavedMachineState = this.#saved.get(attr.machineId) ?? {
+      unroutedPorts: [],
+      unroutedHosts: [],
+    };
+
+    // Step 1 (cumulative): SetEgress deny 0.0.0.0/0 if advancing to >= THROTTLE_EGRESS and not yet applied
+    if (targetRank >= STAGE_RANK.THROTTLE_EGRESS && STAGE_RANK[fromStage] < STAGE_RANK.THROTTLE_EGRESS) {
       if (spec.primaryNet) {
-        const prev = this.#saved.get(attr.machineId);
-        if (!prev?.originalEgress) {
-          this.#saved.set(attr.machineId, {
+        if (!saved.originalEgress) {
+          saved = {
+            ...saved,
             originalEgress: {
               netName: spec.primaryNet.name,
               egress: spec.primaryNet.egress,
             },
-            unroutedPorts: prev?.unroutedPorts ?? [],
-          });
+          };
         }
-        // Deny outbound internet while Virtax tap eBPF natively keeps intra-network & HostService 10.64.255.x open!
         await this.#client.machine.setEgress(
           attr.machineId,
           spec.primaryNet.name,
@@ -200,12 +219,15 @@ export class QuotaCircuitBreaker {
           `Machine/SetEgress(${attr.machineId}, ${spec.primaryNet.name}, deny 0.0.0.0/0)`,
         );
       }
-    } else if (toStage === "ISOLATE_INGRESS") {
-      const unrouted: { portId: PortId; netName: string; port: number }[] = [];
+    }
+
+    // Step 2 (cumulative): Detach public Ports AND ALL Host routes (prevents public TLS crawlers waking hibernated VMs)
+    if (targetRank >= STAGE_RANK.ISOLATE_INGRESS && STAGE_RANK[fromStage] < STAGE_RANK.ISOLATE_INGRESS) {
+      const newlyUnroutedPorts: SavedPortRoute[] = [...saved.unroutedPorts];
       for (const portId of spec.publicPortIds) {
         const p = await this.#client.port.get(portId);
-        if (p.to) {
-          unrouted.push({
+        if (p.to && p.to.machine === attr.machineId) {
+          newlyUnroutedPorts.push({
             portId,
             netName: p.to.net,
             port: p.to.port,
@@ -214,12 +236,47 @@ export class QuotaCircuitBreaker {
           calls.push(`Port/Route(${portId} -> unrouted)`);
         }
       }
-      const prev = this.#saved.get(attr.machineId);
-      this.#saved.set(attr.machineId, {
-        originalEgress: prev?.originalEgress,
-        unroutedPorts: [...(prev?.unroutedPorts ?? []), ...unrouted],
-      });
-    } else if (toStage === "HIBERNATE_FREEZE") {
+
+      const newlyUnroutedHosts: SavedHostRoute[] = [...saved.unroutedHosts];
+      const hostIdsToCheck = new Set<HostId>(spec.wakeHostIds);
+      const routedHosts = await this.#client.host.list({ machine: attr.machineId });
+      for (const h of routedHosts) {
+        hostIdsToCheck.add(h.id);
+      }
+      for (const hostId of hostIdsToCheck) {
+        const h = await this.#client.host.get(hostId);
+        if (h.to && h.to.machine === attr.machineId) {
+          newlyUnroutedHosts.push({ hostId, port: h.to.port });
+          await this.#client.host.point(hostId, undefined);
+          calls.push(`Host/Route(${hostId} -> unrouted)`);
+        }
+      }
+
+      saved = {
+        ...saved,
+        unroutedPorts: newlyUnroutedPorts,
+        unroutedHosts: newlyUnroutedHosts,
+      };
+
+      // Persist detached ingress metadata in machine labels so recovery survives controller restarts.
+      if (newlyUnroutedHosts.length > 0 || newlyUnroutedPorts.length > 0) {
+        const currentMachine = await this.#client.machine.get(attr.machineId).catch(() => undefined);
+        const labelsToPersist: Record<string, string> = { ...(currentMachine?.labels ?? {}) };
+        if (newlyUnroutedHosts.length > 0) {
+          labelsToPersist[UNROUTED_HOSTS_LABEL] = JSON.stringify(newlyUnroutedHosts);
+        }
+        if (newlyUnroutedPorts.length > 0) {
+          labelsToPersist[UNROUTED_PORTS_LABEL] = JSON.stringify(newlyUnroutedPorts);
+        }
+        await this.#client.machine.update(attr.machineId, { labels: labelsToPersist });
+        calls.push(`Machine/Update(${attr.machineId}, persisted detached routes)`);
+      }
+    }
+
+    this.#saved.set(attr.machineId, saved);
+
+    // Step 3: Optional forensic Point capture + native `Machine/Hibernate` freeze (`0 MiB` worker RAM)
+    if (toStage === "HIBERNATE_FREEZE") {
       if (policy.captureForensicPointOnFreeze) {
         const pt = await this.#client.machine.capture(
           attr.machineId,
@@ -250,21 +307,6 @@ export class QuotaCircuitBreaker {
         phase: "hibernated",
         updatedAtMs: nowMs,
       });
-
-      if (policy.enableWakeOnHttpAfterTopUp && spec.wakeHostIds.length === 0) {
-        const hostname = `${(attr.name ?? attr.machineId).replace(/[^a-z0-9-]/gi, "-")}.pulse.internal`;
-        const host = await this.#client.host.create({
-          hostname,
-          to: { machine: attr.machineId, port: 8080 },
-          wakes: true,
-          labels: { "virtax-pulse/wake-gate": "armed" },
-        });
-        calls.push(`Host/Create(${hostname}, wakes=true) -> ${host.id}`);
-        this.#ledger.upsertMachine({
-          ...this.#ledger.getMachine(attr.machineId)!,
-          wakeHostIds: [host.id],
-        });
-      }
     }
 
     this.#ledger.setStage(attr.machineId, toStage);
@@ -287,8 +329,9 @@ export class QuotaCircuitBreaker {
 
   /**
    * Replenishes a frozen/throttled machine's quota: raises its policy ceiling,
-   * wakes it from Virtax pool hibernation (`Machine/Wake`), and restores its original
-   * tap eBPF egress rules and public ingress ports!
+   * wakes it from Virtax pool hibernation (`Machine/Wake`), and restores original
+   * tap eBPF egress rules, detached public `Port` forwards, and detached `Host` routes
+   * (falling back to persisted machine labels if the controller restarted).
    */
   async replenishAndWake(
     machineId: MachineId,
@@ -336,16 +379,52 @@ export class QuotaCircuitBreaker {
         `Machine/SetEgress(${machineId}, ${saved.originalEgress.netName}, restored)`,
       );
     }
-    if (saved?.unroutedPorts) {
-      for (const p of saved.unroutedPorts) {
-        await this.#client.port.point(p.portId, {
-          machine: machineId,
-          net: p.netName,
-          port: p.port,
-        });
-        calls.push(`Port/Route(${p.portId} -> ${machineId}:${p.port})`);
+
+    // Load detached hosts/ports from in-memory map OR durable machine labels if process restarted.
+    let portsToRestore: readonly SavedPortRoute[] = saved?.unroutedPorts ?? [];
+    let hostsToRestore: readonly SavedHostRoute[] = saved?.unroutedHosts ?? [];
+    const liveMachine = await this.#client.machine.get(machineId).catch(() => undefined);
+    if (portsToRestore.length === 0 && liveMachine?.labels?.[UNROUTED_PORTS_LABEL]) {
+      try {
+        portsToRestore = JSON.parse(liveMachine.labels[UNROUTED_PORTS_LABEL]) as SavedPortRoute[];
+      } catch {
+        // Malformed label ignored.
       }
     }
+    if (hostsToRestore.length === 0 && liveMachine?.labels?.[UNROUTED_HOSTS_LABEL]) {
+      try {
+        hostsToRestore = JSON.parse(liveMachine.labels[UNROUTED_HOSTS_LABEL]) as SavedHostRoute[];
+      } catch {
+        // Malformed label ignored.
+      }
+    }
+
+    for (const p of portsToRestore) {
+      await this.#client.port.point(p.portId, {
+        machine: machineId,
+        net: p.netName,
+        port: p.port,
+      });
+      calls.push(`Port/Route(${p.portId} -> ${machineId}:${p.port})`);
+    }
+    for (const h of hostsToRestore) {
+      await this.#client.host.point(h.hostId, {
+        machine: machineId,
+        port: h.port,
+      });
+      calls.push(`Host/Route(${h.hostId} -> ${machineId}:${h.port})`);
+    }
+
+    if (
+      liveMachine?.labels?.[UNROUTED_HOSTS_LABEL] !== undefined ||
+      liveMachine?.labels?.[UNROUTED_PORTS_LABEL] !== undefined
+    ) {
+      const cleanedLabels: Record<string, string> = { ...liveMachine.labels };
+      delete cleanedLabels[UNROUTED_HOSTS_LABEL];
+      delete cleanedLabels[UNROUTED_PORTS_LABEL];
+      await this.#client.machine.update(machineId, { labels: cleanedLabels });
+    }
+
     this.#saved.delete(machineId);
     this.#ledger.setStage(machineId, "NORMAL");
 

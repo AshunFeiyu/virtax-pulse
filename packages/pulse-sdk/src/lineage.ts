@@ -1,5 +1,6 @@
 import type { DiskId, MachineId, PointId } from "virtax";
 import type {
+  AttributionSource,
   ClusterAttributionSummary,
   DiskNode,
   EbpfMachineTelemetry,
@@ -183,24 +184,33 @@ export class LineageLedger {
       (m) => m.phase === "running" || m.phase === "paused",
     );
 
-    // Map each root/intermediate Point memory layer to the active machines sharing its frozen CoW pages.
-    // Specifically: if machine M has parentPointId P, M shares P's frozen memory layer, AND if P's sourceMachine
-    // is still active (running/paused), sourceMachine also shares that frozen layer (it continued writing to a new CoW layer above P!).
+    // Map each Point memory layer to ALL active machines descending from it (multi-level safe).
     const pointMemorySharers = new Map<PointId, Set<MachineId>>();
+    const activeSet = new Set(activeRamMachines.map((m) => m.id));
     for (const pt of this.#points.values()) {
       const sharers = new Set<MachineId>();
-      const src = this.#machines.get(pt.sourceMachineId);
-      if (src && (src.phase === "running" || src.phase === "paused")) {
-        sharers.add(src.id);
+      if (activeSet.has(pt.sourceMachineId)) {
+        sharers.add(pt.sourceMachineId);
       }
       for (const m of activeRamMachines) {
-        if (m.parentPointId === pt.id) {
+        if (this.ancestorPointsOf(m.id).includes(pt.id)) {
           sharers.add(m.id);
         }
       }
       if (sharers.size > 0) {
         pointMemorySharers.set(pt.id, sharers);
       }
+    }
+
+    // Incremental frozen layer bytes for nested Points so multi-depth fork trees do not double-count base layers.
+    const pointIncrementalBytes = new Map<PointId, number>();
+    for (const pt of this.#points.values()) {
+      const src = this.#machines.get(pt.sourceMachineId);
+      const parentPt = src?.parentPointId ? this.#points.get(src.parentPointId) : undefined;
+      const inc = parentPt
+        ? Math.max(0, pt.frozenMemoryBytes - parentPt.frozenMemoryBytes)
+        : pt.frozenMemoryBytes;
+      pointIncrementalBytes.set(pt.id, inc);
     }
 
     // Map each Disk layer to all existing machines referencing it in their CoW disk ancestry.
@@ -228,6 +238,7 @@ export class LineageLedger {
     let totalExternalEgressBytes = 0;
     let totalCostUnits = 0;
     let naiveTotalCostUnits = 0;
+    let kernelSmapsCount = 0;
 
     // Track unique disk layers counted across cluster so truePhysicalDiskBytes has zero double-counting.
     const uniqueCountedDisks = new Map<DiskId, number>();
@@ -238,44 +249,46 @@ export class LineageLedger {
       const ancestors = this.ancestorPointsOf(m.id);
       const isRamActive = m.phase === "running" || m.phase === "paused";
 
-      // Naive cloud/VPS metering bills full provisioned RAM unless stopped (and naive tools even bill hibernated slots or every fork 100%).
+      // Naive cloud/VPS metering bills full provisioned RAM unless stopped.
       const naiveMemoryBytes =
         m.phase === "stopped" ? 0 : m.provisionedMemoryBytes;
 
       let sharedMemoryAmortizedBytes = 0;
       let exclusiveMemoryDirtyBytes = 0;
+      let attributionSource: AttributionSource = "analytical-cow-dag";
 
-      if (isRamActive) {
-        // Check if this machine participates in any shared Point memory layers (either as child of parentPointId, or as source of a captured Point that has active forks).
-        const participatingPoints: PointNode[] = [];
-        if (m.parentPointId) {
-          const p = this.#points.get(m.parentPointId);
-          if (p) participatingPoints.push(p);
-        } else {
-          // Root machine: check if any Point captured directly from it currently has >= 2 active sharers (itself + >=1 fork) or >=1 fork.
-          for (const pt of this.#points.values()) {
-            if (
-              pt.sourceMachineId === m.id &&
-              (pointMemorySharers.get(pt.id)?.has(m.id) ?? false) &&
-              (pointMemorySharers.get(pt.id)?.size ?? 0) > 1
-            ) {
-              participatingPoints.push(pt);
-              break;
-            }
+      if (isRamActive && ebpf?.pssBytes !== undefined) {
+        // Direct kernel `/proc/<vmm-pid>/smaps_rollup` Pss reconciliation: zero synthetic drift.
+        attributionSource = "kernel-smaps-pss";
+        kernelSmapsCount += 1;
+        exclusiveMemoryDirtyBytes = Math.round(
+          ebpf.privateBytes ?? ebpf.exclusiveDirtyMemoryBytes,
+        );
+        sharedMemoryAmortizedBytes = Math.max(
+          0,
+          Math.round(ebpf.pssBytes - exclusiveMemoryDirtyBytes),
+        );
+      } else if (isRamActive) {
+        // Analytical CoW DAG attribution (used when kernel smaps_rollup is unavailable, e.g. `virtax/testing`).
+        const participatingPointIds = new Set<PointId>(ancestors);
+        for (const pt of this.#points.values()) {
+          if (
+            pt.sourceMachineId === m.id &&
+            (pointMemorySharers.get(pt.id)?.size ?? 0) > 1
+          ) {
+            participatingPointIds.add(pt.id);
           }
         }
 
-        if (participatingPoints.length > 0) {
-          for (const pt of participatingPoints) {
-            const sharerCount = pointMemorySharers.get(pt.id)?.size ?? 1;
-            sharedMemoryAmortizedBytes += pt.frozenMemoryBytes / sharerCount;
+        if (participatingPointIds.size > 0) {
+          for (const pid of participatingPointIds) {
+            const sharerCount = pointMemorySharers.get(pid)?.size ?? 1;
+            const layerBytes = pointIncrementalBytes.get(pid) ?? 0;
+            sharedMemoryAmortizedBytes += layerBytes / sharerCount;
           }
-          // Exclusive dirty memory written since the CoW freeze point:
-          exclusiveMemoryDirtyBytes =
-            ebpf?.exclusiveDirtyMemoryBytes ??
-            Math.round(m.provisionedMemoryBytes * 0.06);
+          // Zero magic percentage fallback: report measured exclusive dirty delta or 0 if unsampled.
+          exclusiveMemoryDirtyBytes = ebpf?.exclusiveDirtyMemoryBytes ?? 0;
         } else {
-          // Standalone machine with no CoW Point sharing:
           sharedMemoryAmortizedBytes = 0;
           exclusiveMemoryDirtyBytes =
             ebpf?.exclusiveDirtyMemoryBytes ?? m.provisionedMemoryBytes;
@@ -363,6 +376,7 @@ export class LineageLedger {
         phase: m.phase,
         parentPointId: m.parentPointId,
         lineageDepth: ancestors.length,
+        attributionSource,
         naiveMemoryBytes,
         sharedMemoryAmortizedBytes: Math.round(sharedMemoryAmortizedBytes),
         exclusiveMemoryDirtyBytes: Math.round(exclusiveMemoryDirtyBytes),
@@ -404,6 +418,10 @@ export class LineageLedger {
 
     return {
       timestampMs: nowMs,
+      attributionSource:
+        activeRamMachines.length > 0 && kernelSmapsCount === activeRamMachines.length
+          ? "kernel-smaps-pss"
+          : "analytical-cow-dag",
       totalMachines: machines.length,
       runningMachines,
       hibernatedMachines,

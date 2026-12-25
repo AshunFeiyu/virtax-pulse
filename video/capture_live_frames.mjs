@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import {
+import { pathToFileURL } from "node:url";
+
+const sdvPath = path.join(os.homedir(), ".codex/skills/studio-demo-video/scripts/cdp_screencast.mjs");
+const {
   launchScreencastChrome,
   CdpSession,
   CursorOverlay,
   ScreencastRecorder,
   smoothScrollTo,
   writeCaptureManifest,
-} from "/Users/zhangyushun/.codex/skills/studio-demo-video/scripts/cdp_screencast.mjs";
+} = await import(pathToFileURL(sdvPath).href);
 
 async function smoothDragSlider(cdp, selector, fromVal, toVal, durationMs, { moveMs = 700, haloColor = "#00E5FF", endRippleColor = "#00E5FF" } = {}) {
   await CursorOverlay._ensureInstalled(cdp);
@@ -70,21 +74,28 @@ async function smoothDragSlider(cdp, selector, fromVal, toVal, durationMs, { mov
   })()`);
 }
 
-const ROOT = "/Users/zhangyushun/.gemini/antigravity/scratch/ai-whitehat-hunter/track9-virtax-hackathon";
+const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT_DIR = path.join(ROOT, "video/build/frames");
 const TIMELINE_PATH = path.join(ROOT, "video/build/audio/timeline.json");
-const APP_URL = "http://45.77.139.14:8088/?machine=mch_937ac5a1301627849a34";
+const BENCH_LIVE = JSON.parse(fs.readFileSync(path.join(ROOT, "BENCHMARK_LIVE_RESULTS.json"), "utf-8"));
+const FORK8_ID = BENCH_LIVE.ids.forkMachineIds[7];
+const ACTION_PIN = process.env.PULSE_ACTION_PIN || "virtax-0119";
+const APP_URL = `http://45.77.139.14:8088/?machine=${FORK8_ID}`;
 
 const timeline = JSON.parse(fs.readFileSync(TIMELINE_PATH, "utf-8"));
 const scene2Ms = timeline.scenes.find((s) => s.id === 2)?.duration_ms ?? 37568;
 const scene3Ms = timeline.scenes.find((s) => s.id === 3)?.duration_ms ?? 21980;
 
-console.log(`[INIT] Resetting Amsterdam cluster fork-8 to deterministic hibernated state...`);
+console.log(`[INIT] Resetting Amsterdam cluster fork-8 (${FORK8_ID}) to deterministic hibernated state...`);
 await fetch("http://45.77.139.14:8088/api/action", {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: {
+    "content-type": "application/json",
+    "x-pulse-pin": ACTION_PIN,
+  },
   body: JSON.stringify({ action: "breached" }),
 });
+await new Promise((r) => setTimeout(r, 4500));
 
 const chrome = await launchScreencastChrome({ width: 1440, height: 900, dpr: 2 });
 const cdp = new CdpSession(chrome.wsUrl, { width: 1440, height: 900, dpr: 2 });
@@ -112,7 +123,7 @@ try {
     "seq0_live_console",
     {
       label: "Live Amsterdam Virtax 0.1.19 Wake + Table Inspect + Hibernate",
-      urlBar: "http://45.77.139.14:8088/?machine=mch_937ac5a1301627849a34",
+      urlBar: `http://45.77.139.14:8088/?machine=${FORK8_ID}`,
       minActiveFps: 15,
       targetDurationMs: scene2Ms,
     },

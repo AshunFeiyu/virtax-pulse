@@ -22,7 +22,7 @@ export type GuestHookMoment =
   | "after-start-from-point"
   | "after-wake";
 
-/** Kernel-level per-machine counters streamed from `pulse-agent` (Rust aya eBPF + virtax_host inspector). */
+/** Kernel-level per-machine counters streamed from `pulse-agent` (`tcx` eBPF + `virtax_host.ko` kprobes + `smaps_rollup`). */
 export interface EbpfMachineTelemetry {
   readonly machineId: MachineId;
   readonly worker: NodeName;
@@ -35,10 +35,22 @@ export interface EbpfMachineTelemetry {
   readonly pps: number;
   /** Outbound egress bytes (excluding cluster DNS & HostService 10.64.255.0/24). */
   readonly externalEgressBytes: number;
+  /** East-west intra-cluster bytes (`10.64.0.0/10` excluding gateway & host services). */
+  readonly eastWestBytes?: number;
+  /** Packets addressed to worker-local HostService endpoints (`10.64.255.0/24` / `169.254.0.0/16`). */
+  readonly hostServicePackets?: number;
   /** Connection attempts silently dropped by Virtax node-guard or egress rules. */
   readonly droppedGuardPackets: number;
   /** Physical exclusive dirty memory pages held in virtax_host.ko / virtax-vmm (bytes). */
   readonly exclusiveDirtyMemoryBytes: number;
+  /** Measured Linux `/proc/<vmm-pid>/smaps_rollup` Proportional Set Size (`Pss`, bytes). */
+  readonly pssBytes?: number;
+  /** Measured Linux `/proc/<vmm-pid>/smaps_rollup` total private pages (`Private_Clean + Private_Dirty`). */
+  readonly privateBytes?: number;
+  /** Measured `virtax_memory_mkwrite` kprobe call count for this VMM TGID. */
+  readonly mkwriteCalls?: number;
+  /** Measured `virtax_memory_fault` kprobe call count for this VMM TGID. */
+  readonly memoryFaults?: number;
   /** Cumulative vCPU runtime on host scheduler (nanoseconds). */
   readonly cpuTimeNs: number;
   readonly sampledAtMs: number;
@@ -72,8 +84,10 @@ export interface DiskNode {
   readonly id: DiskId;
   readonly name?: string;
   readonly logicalSizeBytes: Bytes;
-  /** Exclusive CoW bytes written to this disk's own layer (`Disk.own` in Virtax 0.1.19). */
+  /** Exclusive CoW bytes written to this disk's own layer (`Disk.own` in Virtax 0.1.19; `0` if API omits it). */
   readonly ownBytes: Bytes;
+  /** True only when the Virtax API explicitly returned `Disk.own`. */
+  readonly ownBytesReported?: boolean;
   readonly frozen: boolean;
   readonly parentDiskId?: DiskId;
   readonly parentPointId?: PointId;
@@ -103,6 +117,8 @@ export interface MachineLineageSpec {
   readonly updatedAtMs: number;
 }
 
+export type AttributionSource = "kernel-smaps-pss" | "analytical-cow-dag";
+
 export interface MachineAttribution {
   readonly machineId: MachineId;
   readonly name?: string;
@@ -111,6 +127,8 @@ export interface MachineAttribution {
   readonly phase: Phase;
   readonly parentPointId?: PointId;
   readonly lineageDepth: number;
+  /** Ground-truth source used for `effectiveMemoryBytes`. */
+  readonly attributionSource: AttributionSource;
   /** Naive VPS/container billing: charges full provisioned RAM regardless of CoW Point sharing or hibernation. */
   readonly naiveMemoryBytes: number;
   /** True amortized CoW ancestor RAM share (`0` when hibernated/stopped!). */
@@ -142,6 +160,7 @@ export interface MachineAttribution {
 
 export interface ClusterAttributionSummary {
   readonly timestampMs: number;
+  readonly attributionSource: AttributionSource;
   readonly totalMachines: number;
   readonly runningMachines: number;
   readonly hibernatedMachines: number;

@@ -14,6 +14,7 @@ import {
   type PortId,
 } from "virtax";
 import { createServer, type Server } from "node:http";
+import { randomBytes } from "node:crypto";
 import { LineageLedger, type PricingWeights } from "./lineage.js";
 import { QuotaCircuitBreaker } from "./breaker.js";
 import type {
@@ -84,7 +85,8 @@ export class ClusterPulseEngine {
         id: d.id,
         name: d.name,
         logicalSizeBytes: d.size,
-        ownBytes: d.own ?? Math.min(d.size, MiB(128)),
+        ownBytes: d.own ?? 0,
+        ownBytesReported: d.own !== undefined,
         frozen: d.frozen,
         parentDiskId,
         parentPointId,
@@ -116,7 +118,7 @@ export class ClusterPulseEngine {
 
     const wakeHostsByMachine = new Map<MachineId, HostId[]>();
     for (const h of hosts) {
-      if (h.to && h.wakes) {
+      if (h.to) {
         const list = wakeHostsByMachine.get(h.to.machine) ?? [];
         list.push(h.id);
         wakeHostsByMachine.set(h.to.machine, list);
@@ -269,8 +271,8 @@ export async function startPulseHostServiceHttp(options: {
 }
 
 /**
- * Reference `GuestService` (`virtax.init.Guest`) implementing sub-50ms epoch sealing
- * across `before-capture`, `after-start-from-point`, and `after-wake`.
+ * Reference TypeScript `GuestService` (`virtax.init.Guest`) for SDK & `virtax/testing` harnesses.
+ * Production in-VM deployment uses the static Rust binary `crates/pulse-guest-svc`.
  */
 export async function startPulseGuestService(options: {
   args?: readonly string[];
@@ -294,8 +296,8 @@ export async function startPulseGuestService(options: {
       epochSeq: ++epochSeq,
       moment,
       parentPointId,
-      branchEntropySeed: `${currentMachine}-ep${epochSeq}-${Math.random().toString(36).slice(2, 10)}`,
-      guestFlushedDirtyBytes: moment === "before-capture" ? 4096 * 16 : 0,
+      branchEntropySeed: randomBytes(8).toString("hex"),
+      guestFlushedDirtyBytes: 0,
       hibernationDurationMs,
       timestampMs: now,
     };
@@ -343,9 +345,8 @@ export async function startPulseGuestService(options: {
 }
 
 /**
- * Executes an end-to-end Virtax CoW Fork-Storm + Three-Stage Hibernate/Wake Verification
- * against ANY `Client` (works identically against `virtax/testing` in-memory control plane
- * AND a live bare-metal / nested-KVM Virtax `0.1.19` cluster!).
+ * Deterministic `virtax/testing` SDK harness demonstrating CoW Fork-Storm + Three-Stage Hibernate/Wake
+ * transitions with synthetic eBPF sample fixtures (for real hardware telemetry, use `live_bench.ts`).
  */
 export async function runForkStormVerification(options: {
   engine: ClusterPulseEngine;

@@ -1,9 +1,10 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 
-/// Per-tap kernel packet & byte counters stored in BPF `PerCpuHashMap<u32, TapFlowCounters>`.
+/// Per-tap kernel packet & byte counters stored in BPF `BPF_MAP_TYPE_HASH<u32, TapFlowCounters>`.
 ///
-/// Attached non-intrusively via `TC_ACT_PIPE` so Virtax's own pinned tap program
-/// (`/sys/fs/bpf/virtax-net`) and `node-guard` execute completely undisturbed.
+/// Attached non-intrusively via Linux `tcx/ingress` & `tcx/egress` returning `TCX_NEXT` (`-1`)
+/// prepended ahead of Virtax's pinned `at_the_machine` tap router (`/sys/fs/bpf/virtax-net`).
+/// Total packet/byte fields cover all Ethernet frames; L3/L4 classification fields cover IPv4.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
@@ -23,17 +24,18 @@ pub struct TapFlowCounters {
     pub tcp_syn_packets: u64,
 }
 
-/// Per-`virtax-vmm` TGID CoW page-fault counters hooked directly on `virtax_host.ko`
-/// kernel functions (`virtax_memory_mkwrite`, `virtax_memory_fault`, `virtax_memory_map_pages`).
+/// Per-`virtax-vmm` TGID fault counters hooked on `virtax_host.ko`
+/// kernel functions (`virtax_memory_mkwrite`, `virtax_memory_fault`, `virtax_memory_map_pages`),
+/// filtered in-kernel by `task->group_leader->comm == "virtax-vmm"`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub struct VmmCowFaultCounters {
-    /// CoW write faults (`virtax_memory_mkwrite`) splitting a shared `Point` page into a private dirty page!
+    /// Entry count of `virtax_memory_mkwrite` kprobe calls on `virtax-vmm` TGIDs.
     pub mkwrite_cow_splits: u64,
-    /// Total memory faults (`virtax_memory_fault`) resolved by `virtax_host.ko`.
+    /// Entry count of `virtax_memory_fault` kprobe calls on `virtax-vmm` TGIDs.
     pub memory_faults: u64,
-    /// Bulk page-mapping operations (`virtax_memory_map_pages`) for shared read-only `Point` layers.
+    /// Entry count of `virtax_memory_map_pages` kprobe calls on `virtax-vmm` TGIDs.
     pub map_pages_calls: u64,
 }
 
@@ -114,5 +116,11 @@ mod tests {
             classify_virtax_dst_ipv4(u32::from(Ipv4Addr::new(1, 1, 1, 1))),
             VirtaxTrafficClass::ExternalEgress
         );
+    }
+
+    #[test]
+    fn bpf_map_struct_layouts_match_c_ebpf_abi() {
+        assert_eq!(core::mem::size_of::<TapFlowCounters>(), 72);
+        assert_eq!(core::mem::size_of::<VmmCowFaultCounters>(), 24);
     }
 }

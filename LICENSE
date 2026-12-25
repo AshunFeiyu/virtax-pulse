@@ -140,8 +140,8 @@
 
    Note on Linux Kernel eBPF Probes:
    Kernel-space eBPF probe programs under `crates/pulse-ebpf/` declare
-   `GPL-2.0-only` (or `Dual MIT/GPL`) as required by the Linux kernel
-   verifier for `bpf_kprobe` helper invocations. All user-space crates,
+   `GPL-2.0-only` as required by the Linux kernel verifier for
+   `bpf_kprobe` helper invocations. All user-space crates,
    TypeScript SDK/CLI packages, web console code, and documentation are
    licensed under Apache-2.0. Vendored `.proto` definitions under
    `proto/virtax/` originate from the official `virtax@0.1.19` SDK

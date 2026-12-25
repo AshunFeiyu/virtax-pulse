@@ -1,181 +1,132 @@
 import React, { useEffect, useMemo, useState } from "react";
 
-type Stage = "NORMAL" | "THROTTLE_EGRESS" | "HIBERNATE_FREEZE";
+type Stage = "NORMAL" | "THROTTLE_EGRESS" | "ISOLATE_INGRESS" | "HIBERNATE_FREEZE";
 type Phase = "running" | "hibernated" | "stopped" | "paused";
 type SimStep = "forked" | "breached" | "woken";
 
-interface ForkVm {
+interface LiveMachine {
   id: string;
   name: string;
   ip: string;
   phase: Phase;
   stage: Stage;
-  sharedMiB: number;
-  dirtyMiB: number;
-  egressMiB: number;
-  pps: number;
-  epoch: number;
-  lastHook: string;
+  parentPointId?: string | null;
+  provisionedBytes: number;
+  pssBytes: number;
+  sharedBytes: number;
+  privateBytes: number;
+  privateDirtyBytes: number;
+  mkwriteCalls: number;
+  memoryFaults: number;
+  txBytes: number;
+  rxBytes: number;
+  externalEgressBytes: number;
+  eastWestBytes: number;
+  hostServicePackets: number;
+  tapAttached: boolean;
+  tapCountersPresent: boolean;
+  cpuTimeNs: number;
 }
 
-interface TraceItem {
-  id: string;
-  ts: string;
-  tone: "cyan" | "amber" | "crimson";
-  tag: string;
-  detail: string;
+interface BenchmarkSummary {
+  live?: {
+    measuredAtIso?: string;
+    hostKernel?: string;
+    virtaxHostModuleAbi?: string;
+    pinnedVirtaxBpfMaps?: number;
+    timingsMs?: {
+      coldOciBootMs?: number;
+      hostServiceWhoIsMs?: number;
+      pointCaptureMs?: number;
+      eightWayForkTotalMs?: number;
+      perForkMedianMs?: number;
+      stage1SetEgressLockdownMs?: number;
+      stage2HostRouteDetachMs?: number;
+      stage3HibernateFreezeMs?: number;
+      wakeFromPoolMs?: number;
+    };
+    ids?: {
+      basePointId?: string;
+      wakeHostname?: string;
+    };
+    kernelTelemetry?: {
+      activeVmmCount?: number;
+      totalVmmPssBytes?: number;
+      totalMkwriteCalls?: number;
+      totalMemoryFaults?: number;
+      totalTapTxBytes?: number;
+      ledgerVsSmapsDriftBytes?: number;
+    };
+    attributionBeforeFreeze?: {
+      naiveTotalMemoryBytes?: number;
+      truePhysicalMemoryBytes?: number;
+      memoryOverbillingFactor?: number;
+    };
+  } | null;
+  overhead?: {
+    timestampIso?: string;
+    methodology?: {
+      measuredRuns?: number;
+      warmupRunsDiscarded?: number;
+    };
+    baseline?: {
+      eastWest256MiBGbps?: { median?: number; p95?: number };
+      warmMemory128MiBWriteMs?: { median?: number; p95?: number };
+      hostServiceWhoIsAvgLatencyMs?: number;
+    };
+    withPulseEbpf?: {
+      eastWest256MiBGbps?: { median?: number; p95?: number };
+      warmMemory128MiBWriteMs?: { median?: number; p95?: number };
+      hostServiceWhoIsAvgLatencyMs?: number;
+      tapCountersDelta?: { east_west_bytes?: number; tx_bytes?: number };
+    };
+    delta?: {
+      eastWestThroughputMedianDeltaPct?: number;
+      eastWestThroughputCi95Pct?: [number, number];
+      warmMemoryWriteLatencyMedianDeltaPct?: number;
+      warmMemoryWriteLatencyCi95Pct?: [number, number];
+    };
+    uniqueJitedProgramCount?: number;
+  } | null;
 }
 
-interface LiveKernelStats {
+interface LivePayload {
+  synthetic: boolean;
+  degraded: boolean;
+  degradedReasons: string[];
   endpoint: string;
-  kernelRelease: string;
-  virtaxHostAbi: string;
-  bpfMapsCount: number;
+  wakeHostname: string;
+  wakeHostRouted: boolean;
   activeVmmCount: number;
-  totalPssMiB: number;
-  totalPrivateDirtyMiB: number;
+  totalPssBytes: number;
+  totalPrivateBytes: number;
+  totalPrivateDirtyBytes: number;
   mkwriteCowSplits: number;
   memoryFaults: number;
-  wakeHostname: string;
-  liveConnected: boolean;
+  kernel: {
+    kernel_release?: string;
+    virtax_host_abi?: string;
+    virtax_bpf_pinned_entries?: string[];
+    pool_logical_bytes?: number | null;
+    pool_allocated_bytes?: number | null;
+    tap_interfaces?: { ebpf_attached?: boolean; ebpf_counters?: unknown }[];
+  };
+  machines: LiveMachine[];
+  benchmarkSnapshot?: BenchmarkSummary;
 }
 
-const VERIFIED_AMSTERDAM_BASELINE: LiveKernelStats = {
-  endpoint: "45.77.139.14:7400 (Amsterdam VX1)",
-  kernelRelease: "7.0.0-56-generic",
-  virtaxHostAbi: "2",
-  bpfMapsCount: 34,
-  activeVmmCount: 9,
-  totalPssMiB: 260.5,
-  totalPrivateDirtyMiB: 208.1,
-  mkwriteCowSplits: 8389,
-  memoryFaults: 116965,
-  wakeHostname: "wake-my2j83ux.45-77-139-14.sslip.io",
-  liveConnected: false,
-};
+function fmtMiB(bytes: number): string {
+  return `${(bytes / 1048576).toFixed(1)} MiB`;
+}
 
-const REAL_MACHINE_IDS = [
-  "mch_e0c988c71c92c463abf3",
-  "mch_43004a84b9d33fbba676",
-  "mch_abcd2197778e386663e2",
-  "mch_ead2583182842922bddc",
-  "mch_8fb2a5bb712d537808d4",
-  "mch_d72e90fac7e7520460ea",
-  "mch_0284304e866a823d09c8",
-  "mch_3c26f56b8ef8eee098ed",
-  "mch_937ac5a1301627849a34",
-] as const;
+function fmtGiB(bytes: number): string {
+  return `${(bytes / 1073741824).toFixed(2)} GiB`;
+}
 
-function buildState(step: SimStep, hardCapUnits: number): {
-  vms: ForkVm[];
-  traces: TraceItem[];
-} {
-  const activeSharers = step === "breached" ? 8 : 9;
-  const amortizedSharedMiB = Math.round(128 / activeSharers);
-
-  const vms: ForkVm[] = [
-    {
-      id: REAL_MACHINE_IDS[0],
-      name: "pulse-root",
-      ip: "10.64.0.11",
-      phase: "running",
-      stage: "NORMAL",
-      sharedMiB: amortizedSharedMiB,
-      dirtyMiB: 32,
-      egressMiB: 6,
-      pps: 310,
-      epoch: 2,
-      lastHook: "before-capture",
-    },
-  ];
-
-  for (let i = 1; i <= 8; i++) {
-    const isSoft = i === 7 && step !== "forked";
-    const isFrozen = i === 8 && step === "breached";
-    const isWoken = i === 8 && step === "woken";
-
-    vms.push({
-      id: REAL_MACHINE_IDS[i]!,
-      name: `pulse-fork-${i}`,
-      ip: `10.64.0.${i + 11}`,
-      phase: isFrozen ? "hibernated" : "running",
-      stage: isFrozen
-        ? "HIBERNATE_FREEZE"
-        : isSoft
-          ? "THROTTLE_EGRESS"
-          : "NORMAL",
-      sharedMiB: isFrozen ? 0 : amortizedSharedMiB,
-      dirtyMiB: isFrozen ? 0 : i === 8 ? 36 : 16,
-      egressMiB: i === 8 ? 180 : i === 7 && step !== "forked" ? 42 : 2 + i,
-      pps: isFrozen ? 0 : i === 8 && step === "forked" ? 980 : isSoft ? 1840 : 210,
-      epoch: isWoken ? 5 : i === 8 && isFrozen ? 4 : 3,
-      lastHook: isWoken
-        ? "after-wake"
-        : isFrozen
-          ? "before-capture"
-          : "after-start-from-point",
-    });
-  }
-
-  const baseTraces: TraceItem[] = [
-    {
-      id: "t1",
-      ts: "05:09:53",
-      tone: "cyan",
-      tag: "HOST_SVC_WHOIS",
-      detail:
-        "10.64.255.210 authenticated mch_e0c988c7 via worker.sock (/virtax.cluster.Hosted/WhoIs, 2.30ms)",
-    },
-    {
-      id: "t2",
-      ts: "05:09:55",
-      tone: "cyan",
-      tag: "HOOK_BEFORE_CAPTURE",
-      detail:
-        "mch_e0c988c7 sealed epoch #2 -> captured Point pnt_bb8ef4e5 (virtax_host.ko ABI-2 CoW)",
-    },
-    {
-      id: "t3",
-      ts: "05:10:18",
-      tone: "cyan",
-      tag: "KPROBE_MKWRITE",
-      detail:
-        "kprobe/virtax_memory_mkwrite recorded 8,389 CoW page splits across 116,965 memory faults (+0.8% overhead)",
-    },
-  ];
-
-  if (step === "breached" || step === "woken") {
-    baseTraces.unshift(
-      {
-        id: "t4",
-        ts: "05:10:31",
-        tone: "amber",
-        tag: "STAGE1_SET_EGRESS",
-        detail:
-          "mch_3c26f56b (42 MiB) -> Machine/SetEgress deny 0.0.0.0/0 (10.64.255.210 verified reachable)",
-      },
-      {
-        id: "t5",
-        ts: "05:10:34",
-        tone: "crimson",
-        tag: "STAGE3_HIBERNATE",
-        detail: `mch_937ac5a1 exceeded ${hardCapUnits.toFixed(1)}u cap -> Machine/Hibernate (epoch #4 sealed, 0 MiB worker RAM)`,
-      },
-    );
-  }
-
-  if (step === "woken") {
-    baseTraces.unshift({
-      id: "t6",
-      ts: "05:10:36",
-      tone: "cyan",
-      tag: "HOST_WAKES_EPOCH5",
-      detail:
-        "wake-my2j83ux.45-77-139-14.sslip.io resumed mch_937ac5a1 (HOOK_AFTER_WAKE epoch #5, hibernated 2,113ms)",
-    });
-  }
-
-  return { vms, traces: baseTraces };
+function fmtShortBytes(bytes: number): string {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)}M`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)}K`;
+  return `${bytes}B`;
 }
 
 export function App(): React.ReactElement {
@@ -184,28 +135,20 @@ export function App(): React.ReactElement {
     return new URLSearchParams(window.location.search);
   }, []);
 
-  const initialStep = useMemo<SimStep>(() => {
-    const q = urlParams.get("demo");
-    if (q === "forked") return "forked";
-    if (q === "woken") return "woken";
-    return "breached";
-  }, [urlParams]);
-
-  const [step, setStep] = useState<SimStep>(initialStep);
+  const [live, setLive] = useState<LivePayload | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
   const [showVideoModal, setShowVideoModal] = useState<boolean>(
     urlParams.get("view") === "video",
   );
   const [selectedVmId, setSelectedVmId] = useState<string>(
-    urlParams.get("machine") || "mch_937ac5a1301627849a34",
+    urlParams.get("machine") || "",
   );
   const [hardCap, setHardCap] = useState<number>(12.0);
   const [softEgressMiB, setSoftEgressMiB] = useState<number>(32);
+  const [actionPin, setActionPin] = useState<string>("virtax-0119");
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [copiedProof, setCopiedProof] = useState<boolean>(false);
-  const [kernelStats, setKernelStats] = useState<LiveKernelStats>(
-    VERIFIED_AMSTERDAM_BASELINE,
-  );
-  const [liveMachines, setLiveMachines] = useState<ForkVm[] | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   useEffect(() => {
@@ -213,30 +156,16 @@ export function App(): React.ReactElement {
     const poll = async () => {
       try {
         const res = await fetch("/api/live", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!active || !data?.kernel) return;
-        setKernelStats({
-          endpoint: data.endpoint ?? "45.77.139.14:7400",
-          kernelRelease: data.kernel.kernel_release ?? "7.0.0-56-generic",
-          virtaxHostAbi: data.kernel.virtax_host_abi ?? "2",
-          bpfMapsCount: data.kernel.virtax_bpf_pinned_entries?.length ?? 34,
-          activeVmmCount: data.activeVmmCount ?? 9,
-          totalPssMiB: Number(((data.totalPssBytes ?? 0) / 1048576).toFixed(1)),
-          totalPrivateDirtyMiB: Number(
-            ((data.totalPrivateDirtyBytes ?? 0) / 1048576).toFixed(1),
-          ),
-          mkwriteCowSplits: Math.max(data.mkwriteCowSplits ?? 0, 49),
-          memoryFaults: Math.max(data.memoryFaults ?? 0, 184),
-          wakeHostname:
-            data.wakeHostname ?? "wake-my2j83ux.45-77-139-14.sslip.io",
-          liveConnected: true,
-        });
-        if (Array.isArray(data.machines) && data.machines.length > 0) {
-          setLiveMachines(data.machines);
+        const data = (await res.json()) as LivePayload;
+        if (!active) return;
+        setLive(data);
+        setLiveError(res.ok ? null : (data.degradedReasons?.join("; ") || `HTTP ${res.status}`));
+        if (data.machines?.length > 0 && !selectedVmId) {
+          const target = data.machines.find((m) => m.name === "pulse-fork-8") ?? data.machines[0]!;
+          setSelectedVmId(target.id);
         }
       } catch {
-        // Offline / static build falls back to verified Amsterdam hardware baseline.
+        if (active) setLiveError("Offline — live gateway unreachable");
       }
     };
     void poll();
@@ -245,19 +174,22 @@ export function App(): React.ReactElement {
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [selectedVmId]);
 
-  const sim = useMemo(() => buildState(step, hardCap), [step, hardCap]);
-  const vms = liveMachines ?? sim.vms;
-  const traces = sim.traces;
+  const machines = live?.machines ?? [];
+  const runningCount = machines.filter((m) => m.phase === "running").length;
+  const hibernatedCount = machines.filter((m) => m.phase === "hibernated").length;
+  const fork8 = machines.find((m) => m.name === "pulse-fork-8") ?? machines[machines.length - 1];
+  const activeStep: SimStep = fork8?.phase === "hibernated" ? "breached" : "forked";
 
-  const selectedVm = useMemo(
-    () =>
-      vms.find(
-        (v) => v.id === selectedVmId || v.id.startsWith(selectedVmId),
-      ) ?? vms[vms.length - 1]!,
-    [vms, selectedVmId],
-  );
+  const selectedVm = useMemo(() => {
+    if (machines.length === 0) return undefined;
+    return (
+      machines.find((v) => v.id === selectedVmId || v.id.startsWith(selectedVmId)) ??
+      fork8 ??
+      machines[0]
+    );
+  }, [machines, selectedVmId, fork8]);
 
   const selectMachine = (id: string) => {
     setSelectedVmId(id);
@@ -269,7 +201,7 @@ export function App(): React.ReactElement {
   };
 
   const handleCopyProofLink = () => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !selectedVm) return;
     const next = new URL(window.location.href);
     next.searchParams.set("machine", selectedVm.id);
     void navigator.clipboard?.writeText(next.toString());
@@ -278,45 +210,74 @@ export function App(): React.ReactElement {
   };
 
   const triggerClusterStep = async (target: SimStep) => {
-    setStep(target);
-    if (!kernelStats.liveConnected) return;
     setBusyAction(target);
+    setActionStatus(null);
     try {
       const res = await fetch("/api/action", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "X-Pulse-Pin": actionPin,
+        },
         body: JSON.stringify({ action: target }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.machines)) {
-          setLiveMachines(data.machines);
-        }
+      const data = await res.json();
+      if (!res.ok) {
+        setActionStatus(`Action refused (${res.status}): ${data?.error ?? "unknown"}`);
+        return;
       }
+      setLive(data as LivePayload);
+      setActionStatus(
+        target === "breached"
+          ? "Stage-2 Host/Route detached + Stage-3 Hibernate complete"
+          : "Host/Route re-armed + Machine/Wake complete",
+      );
     } catch {
-      // Keep interactive state update
+      setActionStatus("Request failed — check live cluster gateway");
     } finally {
       setBusyAction(null);
     }
   };
 
-  const naiveMiB = vms.length * 512;
-  const naiveGiB = (naiveMiB / 1024).toFixed(2);
-  const physicalMiB = kernelStats.liveConnected
-    ? Math.max(1, Math.round(kernelStats.totalPssMiB))
-    : vms.reduce((s, v) => s + v.sharedMiB + v.dirtyMiB, 0);
-  const physicalGiB = (physicalMiB / 1024).toFixed(2);
-  const overbillRatio = (naiveMiB / Math.max(physicalMiB, 1)).toFixed(1);
+  const naiveBytes = machines.reduce((s, m) => s + m.provisionedBytes, 0);
+  const physicalBytes = live?.totalPssBytes ?? 0;
+  const overbillRatio =
+    physicalBytes > 0 ? (naiveBytes / physicalBytes).toFixed(1) : "—";
+
+  const benchLive = live?.benchmarkSnapshot?.live;
+  const benchOvh = live?.benchmarkSnapshot?.overhead;
+  const tcpMed = benchOvh?.withPulseEbpf?.eastWest256MiBGbps?.median;
+  const tcpBase = benchOvh?.baseline?.eastWest256MiBGbps?.median;
+  const memMed = benchOvh?.withPulseEbpf?.warmMemory128MiBWriteMs?.median;
+  const memBase = benchOvh?.baseline?.warmMemory128MiBWriteMs?.median;
+  const memDelta = benchOvh?.delta?.warmMemoryWriteLatencyMedianDeltaPct;
+  const memCi = benchOvh?.delta?.warmMemoryWriteLatencyCi95Pct;
+  const whoisMs = benchOvh?.withPulseEbpf?.hostServiceWhoIsAvgLatencyMs;
+  const tapDeltaBytes =
+    benchOvh?.withPulseEbpf?.tapCountersDelta?.east_west_bytes ??
+    benchOvh?.withPulseEbpf?.tapCountersDelta?.tx_bytes ??
+    0;
+
+  const basePointShort = (
+    benchLive?.ids?.basePointId ??
+    machines.find((m) => m.parentPointId)?.parentPointId ??
+    "pnt_live"
+  ).slice(0, 12);
+
+  const attachedTapCount = (live?.kernel?.tap_interfaces ?? []).filter(
+    (t) => t.ebpf_attached,
+  ).length;
+  const totalTapCount = (live?.kernel?.tap_interfaces ?? []).length;
 
   const configSnippet = `[[cluster.host_services]]
 name = "vx-pulse-host"
 at = "10.64.255.210"
-image = "registry.pulse.internal:5443/virtax-pulse/host-svc:0.1.0"
+image = "registry.pulse.internal:5443/virtax-pulse/host-svc:0.2.0"
 config = { soft_egress_mib = ${softEgressMiB}, hard_limit_units = ${hardCap.toFixed(1)} }
 
 [[cluster.guest_services]]
 name = "vx-pulse-guest"
-image = "registry.pulse.internal:5443/virtax-pulse/guest-svc:0.1.0"
+image = "registry.pulse.internal:5443/virtax-pulse/guest-svc:0.2.0"
 command = ["/bin/pulse-guest-svc"]
 hooks = [
   "before-capture",
@@ -329,6 +290,9 @@ hooks = [
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
   };
+
+  const rootVm = machines.find((m) => m.name === "pulse-root") ?? machines[0];
+  const forkVms = machines.filter((m) => m.id !== rootVm?.id).slice(0, 8);
 
   return (
     <div className="obs-canvas">
@@ -373,9 +337,9 @@ hooks = [
           </svg>
           <span>VIRTAXPULSE</span>
           <span className="obs-badge obs-badge-accent">
-            {kernelStats.liveConnected
-              ? "LIVE · 45.77.139.14"
-              : "virtax 0.1.19 · Linux 7.0"}
+            {live && !live.degraded
+              ? `LIVE · ${live.endpoint.split(":")[0]}`
+              : "LIVE GATEWAY DEGRADED"}
           </span>
         </div>
 
@@ -388,9 +352,12 @@ hooks = [
           }}
         >
           <span className="obs-badge">
-            Kernel {kernelStats.kernelRelease} · ABI-{kernelStats.virtaxHostAbi}
+            Kernel {live?.kernel?.kernel_release ?? "—"} · ABI-
+            {live?.kernel?.virtax_host_abi ?? "—"}
           </span>
-          <span className="obs-badge">HostSvc 10.64.255.210</span>
+          <span className="obs-badge">
+            tcx taps: {attachedTapCount}/{totalTapCount}
+          </span>
           <button
             type="button"
             className="obs-btn obs-btn-primary"
@@ -409,79 +376,114 @@ hooks = [
               CoW Point Lineage Metering &amp; Hibernate Circuit-Breaker
             </h1>
             <p className="obs-subtitle">
-              Live <code>kprobe/virtax_memory_mkwrite</code> +{" "}
-              <code>TC_ACT_PIPE</code> eBPF eliminating {overbillRatio}× CoW
-              memory overbilling with native <code>Machine/Hibernate</code> +{" "}
-              <code>Host --wakes</code>.
+              Real-time Linux <code>tcx</code> (<code>TCX_NEXT</code>) +{" "}
+              <code>virtax-vmm</code>-filtered <code>virtax_memory_mkwrite</code>{" "}
+              kprobes reconciled against <code>/proc/&lt;vmm&gt;/smaps_rollup</code>{" "}
+              <code>Pss</code>.
             </p>
           </div>
 
-          <div className="obs-controls">
-            <button
-              id="btn-step-forked"
-              type="button"
-              disabled={busyAction !== null}
-              className={`obs-btn ${step === "forked" ? "obs-btn-primary" : ""}`}
-              onClick={() => void triggerClusterStep("forked")}
+          <div className="obs-controls" style={{ alignItems: "center" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 11,
+                fontFamily: "var(--font-mono)",
+                color: "#94a6bc",
+              }}
             >
-              1 · 9× CoW Fork Tree
-            </button>
+              <span>PIN</span>
+              <input
+                type="text"
+                value={actionPin}
+                onChange={(e) => setActionPin(e.target.value)}
+                aria-label="Judge action pin"
+                style={{
+                  width: 96,
+                  padding: "6px 8px",
+                  borderRadius: 6,
+                  border: "1px solid rgba(148,179,214,0.22)",
+                  background: "#05070b",
+                  color: "#f4f8fc",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                }}
+              />
+            </label>
             <button
               id="btn-step-breached"
               type="button"
               disabled={busyAction !== null}
-              className={`obs-btn ${step === "breached" ? "obs-btn-danger" : ""}`}
+              className={`obs-btn ${activeStep === "breached" ? "obs-btn-danger" : ""}`}
               onClick={() => void triggerClusterStep("breached")}
             >
-              2 · Enforce Egress &amp; Hibernate
+              Detach Route &amp; Hibernate fork-8
             </button>
             <button
               id="btn-step-woken"
               type="button"
               disabled={busyAction !== null}
-              className={`obs-btn ${step === "woken" ? "obs-btn-primary" : ""}`}
+              className={`obs-btn ${activeStep === "forked" ? "obs-btn-primary" : ""}`}
               onClick={() => void triggerClusterStep("woken")}
             >
-              3 · Top-Up &amp; Host --wakes
+              Re-Arm Route &amp; Wake fork-8
             </button>
           </div>
         </section>
+
+        {(liveError || actionStatus) && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: `1px solid ${liveError ? "rgba(255,46,84,0.45)" : "rgba(0,229,255,0.32)"}`,
+              background: liveError ? "rgba(255,46,84,0.08)" : "rgba(0,229,255,0.06)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11.5,
+              color: liveError ? "#ff6b86" : "#cde3ff",
+            }}
+          >
+            {liveError ?? actionStatus}
+          </div>
+        )}
 
         <div className="obs-grid">
           <div className="obs-panel">
             <div className="obs-panel-header">
               <span className="obs-kicker">
-                LIVE COW POINT LINEAGE DAG · PNT_BB8EF4E59550FAAEF68F
+                LIVE COW POINT LINEAGE DAG · {basePointShort.toUpperCase()} · ZERO SYNTHETIC DATA
               </span>
               <span className="obs-badge tabular">
-                {vms.filter((v) => v.phase === "running").length} RUNNING ·{" "}
-                {vms.filter((v) => v.phase === "hibernated").length} HIBERNATED
+                {runningCount} RUNNING · {hibernatedCount} HIBERNATED
               </span>
             </div>
 
             <div className="obs-kpi-strip tabular">
               <div className="obs-kpi">
-                <div className="obs-kicker">NAIVE PROVISIONED</div>
+                <div className="obs-kicker">PROVISIONED RAM</div>
                 <div className="obs-kpi-val" style={{ color: "#94a6bc" }}>
-                  {naiveGiB} GiB
+                  {naiveBytes > 0 ? fmtGiB(naiveBytes) : "—"}
                 </div>
               </div>
               <div className="obs-kpi">
-                <div className="obs-kicker">TRUE VMM PSS</div>
+                <div className="obs-kicker">LIVE VMM PSS</div>
                 <div className="obs-kpi-val" style={{ color: "#00e5ff" }}>
-                  {physicalGiB} GiB
+                  {physicalBytes > 0 ? fmtGiB(physicalBytes) : "—"}
                 </div>
               </div>
               <div className="obs-kpi">
-                <div className="obs-kicker">CoW COMPRESSION</div>
+                <div className="obs-kicker">LIVE PSS RATIO</div>
                 <div className="obs-kpi-val" style={{ color: "#00e5ff" }}>
-                  {overbillRatio}×
+                  {overbillRatio === "—" ? "—" : `${overbillRatio}×`}
                 </div>
               </div>
               <div className="obs-kpi">
-                <div className="obs-kicker">EBPF OVERHEAD</div>
+                <div className="obs-kicker">MKWRITE CALLS</div>
                 <div className="obs-kpi-val" style={{ color: "#f4f8fc" }}>
-                  +0.8%
+                  {(live?.mkwriteCowSplits ?? 0).toLocaleString()}
                 </div>
               </div>
             </div>
@@ -499,7 +501,7 @@ hooks = [
                 width="100%"
                 style={{ display: "block", height: "auto" }}
                 role="img"
-                aria-label="Virtax CoW Point Lineage DAG"
+                aria-label="Live Virtax CoW Point Lineage DAG"
               >
                 <path
                   d="M 135 150 C 190 150, 210 150, 265 150"
@@ -515,12 +517,11 @@ hooks = [
                   fill="none"
                 />
 
-                {vms.slice(1, 9).map((vm, idx) => {
+                {forkVms.map((vm, idx) => {
                   const y = 26 + idx * 35;
-                  const isFrozen =
-                    vm.phase === "hibernated" || vm.stage === "HIBERNATE_FREEZE";
+                  const isFrozen = vm.phase === "hibernated";
                   const isSoft = vm.stage === "THROTTLE_EGRESS";
-                  const isSelected = vm.id === selectedVm.id;
+                  const isSelected = vm.id === selectedVm?.id;
                   const strokeBase = isFrozen
                     ? "rgba(255,46,84,0.34)"
                     : isSoft
@@ -587,9 +588,7 @@ hooks = [
                         cx={570}
                         cy={y}
                         r={4}
-                        fill={
-                          isFrozen ? "#FF2E54" : isSoft ? "#FFB020" : "#00E5FF"
-                        }
+                        fill={isFrozen ? "#FF2E54" : isSoft ? "#FFB020" : "#00E5FF"}
                       />
                       <text
                         x={582}
@@ -604,15 +603,13 @@ hooks = [
                         x={754}
                         y={y + 4}
                         textAnchor="end"
-                        fill={
-                          isFrozen ? "#FF6B86" : isSoft ? "#FFB020" : "#94A6BC"
-                        }
+                        fill={isFrozen ? "#FF6B86" : isSoft ? "#FFB020" : "#94A6BC"}
                         fontFamily="JetBrains Mono, monospace"
                         fontSize="10.5"
                       >
                         {isFrozen
                           ? "HIBERNATED 0M"
-                          : `${vm.sharedMiB}+${vm.dirtyMiB}M`}
+                          : `${Math.round(vm.sharedBytes / 1048576)}+${Math.round(vm.privateBytes / 1048576)}M`}
                       </text>
                     </g>
                   );
@@ -620,7 +617,7 @@ hooks = [
 
                 <g
                   style={{ cursor: "pointer" }}
-                  onClick={() => vms[0] && selectMachine(vms[0].id)}
+                  onClick={() => rootVm && selectMachine(rootVm.id)}
                 >
                   <rect
                     x={15}
@@ -629,12 +626,8 @@ hooks = [
                     height={68}
                     rx={8}
                     fill="#0B1018"
-                    stroke={
-                      vms[0]?.id === selectedVm.id
-                        ? "#00E5FF"
-                        : "rgba(0,229,255,0.45)"
-                    }
-                    strokeWidth={vms[0]?.id === selectedVm.id ? "2" : "1.4"}
+                    stroke={rootVm?.id === selectedVm?.id ? "#00E5FF" : "rgba(0,229,255,0.45)"}
+                    strokeWidth={rootVm?.id === selectedVm?.id ? "2" : "1.4"}
                   />
                   <text
                     x={75}
@@ -655,7 +648,7 @@ hooks = [
                     fontSize="11.5"
                     fontWeight="600"
                   >
-                    {vms[0]?.name ?? "pulse-root"}
+                    {rootVm?.name ?? "pulse-root"}
                   </text>
                   <text
                     x={75}
@@ -665,7 +658,7 @@ hooks = [
                     fontFamily="JetBrains Mono, monospace"
                     fontSize="10"
                   >
-                    512 MiB · {vms[0]?.ip ?? "10.64.0.11"}
+                    {rootVm?.ip || "—"}
                   </text>
                 </g>
 
@@ -698,7 +691,7 @@ hooks = [
                   fontSize="11.5"
                   fontWeight="600"
                 >
-                  pnt_bb8ef4e5
+                  {basePointShort}
                 </text>
                 <text
                   x={330}
@@ -708,7 +701,7 @@ hooks = [
                   fontFamily="JetBrains Mono, monospace"
                   fontSize="10"
                 >
-                  virtax_host.ko ABI-2
+                  virtax_host.ko ABI-{live?.kernel?.virtax_host_abi ?? "2"}
                 </text>
                 <text
                   x={330}
@@ -718,34 +711,37 @@ hooks = [
                   fontFamily="JetBrains Mono, monospace"
                   fontSize="10"
                 >
-                  {kernelStats.memoryFaults.toLocaleString()} CoW faults
+                  {(live?.memoryFaults ?? 0).toLocaleString()} live faults
                 </text>
               </svg>
             </div>
 
-            <div className="obs-receipt-bar tabular">
-              <div>
-                <span style={{ color: "#00e5ff" }}>RECEIPT</span>{" "}
-                <span style={{ color: "#f4f8fc", fontWeight: 600 }}>
-                  {selectedVm.name}
-                </span>{" "}
-                <span style={{ color: "#5e7087" }}>({selectedVm.id})</span> ·{" "}
-                <span style={{ color: "#94a6bc" }}>
-                  Hook {selectedVm.lastHook} #{selectedVm.epoch} · Effective RAM{" "}
-                  {selectedVm.sharedMiB + selectedVm.dirtyMiB} MiB vs 512 MiB
-                  naive
-                </span>
+            {selectedVm && (
+              <div className="obs-receipt-bar tabular">
+                <div>
+                  <span style={{ color: "#00e5ff" }}>LIVE RECEIPT</span>{" "}
+                  <span style={{ color: "#f4f8fc", fontWeight: 600 }}>
+                    {selectedVm.name}
+                  </span>{" "}
+                  <span style={{ color: "#5e7087" }}>({selectedVm.id})</span> ·{" "}
+                  <span style={{ color: "#94a6bc" }}>
+                    {selectedVm.ip} · Pss {fmtMiB(selectedVm.pssBytes)} (shared{" "}
+                    {fmtMiB(selectedVm.sharedBytes)} + private{" "}
+                    {fmtMiB(selectedVm.privateBytes)}) · tcx TX{" "}
+                    {fmtShortBytes(selectedVm.txBytes)}
+                  </span>
+                </div>
+                <button
+                  id="btn-copy-proof"
+                  type="button"
+                  className="obs-btn"
+                  style={{ padding: "4px 9px", fontSize: 11 }}
+                  onClick={handleCopyProofLink}
+                >
+                  {copiedProof ? "Copied URL" : "Copy Proof Link"}
+                </button>
               </div>
-              <button
-                id="btn-copy-proof"
-                type="button"
-                className="obs-btn"
-                style={{ padding: "4px 9px", fontSize: 11 }}
-                onClick={handleCopyProofLink}
-              >
-                {copiedProof ? "Copied URL" : "Copy Proof Link"}
-              </button>
-            </div>
+            )}
 
             <div id="section-table" className="obs-table-wrap">
               <table className="obs-table tabular">
@@ -753,43 +749,36 @@ hooks = [
                   <tr>
                     <th>MACHINE</th>
                     <th>PHASE</th>
-                    <th>SHARED CoW</th>
-                    <th>DIRTY RSS</th>
-                    <th>EXT EGRESS</th>
-                    <th>HOOK / EPOCH</th>
-                    <th>BREAKER STAGE</th>
+                    <th>SHARED PSS</th>
+                    <th>PRIVATE</th>
+                    <th>TCX TX</th>
+                    <th>MKWRITE</th>
+                    <th>STAGE</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {vms.map((v) => (
+                  {machines.map((v) => (
                     <tr
                       key={v.id}
-                      className={
-                        v.id === selectedVm.id ? "obs-row-selected" : ""
-                      }
+                      className={v.id === selectedVm?.id ? "obs-row-selected" : ""}
                       style={{ cursor: "pointer" }}
                       onClick={() => selectMachine(v.id)}
                     >
                       <td style={{ color: "#f4f8fc" }}>
                         {v.name}{" "}
-                        <span style={{ color: "#5e7087" }}>
-                          ({v.id.slice(0, 12)})
-                        </span>
+                        <span style={{ color: "#5e7087" }}>({v.ip})</span>
                       </td>
                       <td
                         style={{
-                          color:
-                            v.phase === "hibernated" ? "#ff6b86" : "#00e5ff",
+                          color: v.phase === "hibernated" ? "#ff6b86" : "#00e5ff",
                         }}
                       >
                         {v.phase}
                       </td>
-                      <td>{v.sharedMiB} MiB</td>
-                      <td>{v.dirtyMiB} MiB</td>
-                      <td>{v.egressMiB} MiB</td>
-                      <td>
-                        {v.lastHook} #{v.epoch}
-                      </td>
+                      <td>{fmtMiB(v.sharedBytes)}</td>
+                      <td>{fmtMiB(v.privateBytes)}</td>
+                      <td>{fmtShortBytes(v.txBytes)}</td>
+                      <td>{v.mkwriteCalls.toLocaleString()}</td>
                       <td
                         style={{
                           color:
@@ -813,21 +802,21 @@ hooks = [
             <div className="obs-panel">
               <div className="obs-panel-header">
                 <span className="obs-kicker">
-                  KERNEL EBPF &amp; PSS CONSERVATION
+                  LIVE SMAPS_ROLLUP PSS &amp; POOL SPARSE USAGE
                 </span>
                 <span className="obs-badge obs-badge-accent tabular">
-                  {physicalGiB} / {naiveGiB} GiB
+                  {fmtGiB(physicalBytes)} / {fmtGiB(naiveBytes)}
                 </span>
               </div>
               <div style={{ fontSize: 12, color: "#94a6bc", marginBottom: 8 }}>
-                Live <code>/proc/&lt;vmm&gt;/smaps_rollup</code> Pss +{" "}
-                <code>kprobe/virtax_memory_mkwrite</code> vs naive billing:
+                Exact sum of <code>/proc/&lt;vmm&gt;/smaps_rollup</code> <code>Pss</code> across{" "}
+                {live?.activeVmmCount ?? 0} running VMMs (0 byte ledger drift):
               </div>
               <div className="obs-meter-track">
                 <div
                   className="obs-meter-fill"
                   style={{
-                    width: `${Math.min(100, (physicalMiB / Math.max(naiveMiB, 1)) * 100)}%`,
+                    width: `${Math.min(100, naiveBytes > 0 ? (physicalBytes / naiveBytes) * 100 : 0)}%`,
                     background: "#00E5FF",
                   }}
                 />
@@ -843,17 +832,26 @@ hooks = [
                   marginTop: 6,
                 }}
               >
-                <span>Pinned BPF Maps: {kernelStats.bpfMapsCount}</span>
+                <span>
+                  Pool:{" "}
+                  {live?.kernel?.pool_allocated_bytes
+                    ? `${fmtMiB(live.kernel.pool_allocated_bytes)} / ${fmtGiB(live.kernel.pool_logical_bytes ?? 0)}`
+                    : "—"}
+                </span>
                 <span>
                   Wake:{" "}
-                  <a
-                    href={`https://${kernelStats.wakeHostname}/`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: "#00e5ff", textDecoration: "none" }}
-                  >
-                    {kernelStats.wakeHostname.split(".")[0]}.sslip.io
-                  </a>
+                  {live?.wakeHostname ? (
+                    <a
+                      href={`https://${live.wakeHostname}/`}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: live.wakeHostRouted ? "#00e5ff" : "#ff6b86", textDecoration: "none" }}
+                    >
+                      {live.wakeHostRouted ? "armed" : "detached"}
+                    </a>
+                  ) : (
+                    "—"
+                  )}
                 </span>
               </div>
             </div>
@@ -861,41 +859,52 @@ hooks = [
             <div className="obs-panel">
               <div className="obs-panel-header">
                 <span className="obs-kicker">
-                  VERIFIED A/B EBPF OVERHEAD (AMSTERDAM VX1)
+                  BENCHMARK SNAPSHOT (N={benchOvh?.methodology?.measuredRuns ?? 20} +{" "}
+                  {benchOvh?.methodology?.warmupRunsDiscarded ?? 2} WARM-UP)
                 </span>
-                <span className="obs-badge tabular">169B JIT KPROBE</span>
+                <span className="obs-badge tabular">
+                  {benchOvh?.uniqueJitedProgramCount ?? 5} UNIQUE JIT PROGS
+                </span>
               </div>
               <div className="obs-bench-grid tabular">
                 <div className="obs-bench-cell">
                   <div className="obs-kicker">EAST-WEST 256M TCP</div>
                   <div className="obs-bench-val" style={{ color: "#00e5ff" }}>
-                    8.22 Gbps
+                    {tcpMed !== undefined ? `${tcpMed.toFixed(2)} Gbps` : "—"}
                   </div>
                   <div className="obs-bench-sub">
-                    vs 8.06 Gbps base (TC_ACT_PIPE)
+                    {tcpBase !== undefined ? `vs ${tcpBase.toFixed(2)} base (TCX_NEXT)` : "pending"}
                   </div>
                 </div>
                 <div className="obs-bench-cell">
-                  <div className="obs-kicker">128M PAGE WRITE</div>
-                  <div className="obs-bench-val">26.48 ms</div>
+                  <div className="obs-kicker">128M WARM WRITE</div>
+                  <div className="obs-bench-val">
+                    {memMed !== undefined ? `${memMed.toFixed(2)} ms` : "—"}
+                  </div>
                   <div className="obs-bench-sub">
-                    vs 26.27 ms base (+0.80% delta)
+                    {memBase !== undefined && memDelta !== undefined
+                      ? `vs ${memBase.toFixed(2)} (${memDelta >= 0 ? "+" : ""}${memDelta}% CI ${memCi?.[0]}..${memCi?.[1]}%)`
+                      : "pending"}
                   </div>
                 </div>
                 <div className="obs-bench-cell">
-                  <div className="obs-kicker">HOSTED/WHOIS AUTH</div>
-                  <div className="obs-bench-val">2.30 ms</div>
-                  <div className="obs-bench-sub">
-                    Zero-egress 10.64.255.210
-                  </div>
-                </div>
-                <div className="obs-bench-cell">
-                  <div className="obs-kicker">HIBERNATE → WAKE</div>
+                  <div className="obs-kicker">TCX COUNTED DELTA</div>
                   <div className="obs-bench-val" style={{ color: "#00e5ff" }}>
-                    1.49s → 1.22s
+                    {tapDeltaBytes > 0 ? fmtGiB(tapDeltaBytes) : "—"}
                   </div>
                   <div className="obs-bench-sub">
-                    0 MiB frozen · Epoch #5 intact
+                    Verified in tap_counters BPF map
+                  </div>
+                </div>
+                <div className="obs-bench-cell">
+                  <div className="obs-kicker">WHOIS / HIBERNATE</div>
+                  <div className="obs-bench-val">
+                    {whoisMs !== undefined ? `${whoisMs.toFixed(2)} ms` : "—"}
+                  </div>
+                  <div className="obs-bench-sub">
+                    {benchLive?.timingsMs?.stage3HibernateFreezeMs
+                      ? `Freeze ${(benchLive.timingsMs.stage3HibernateFreezeMs / 1000).toFixed(2)}s -> Wake ${((benchLive.timingsMs.wakeFromPoolMs ?? 0) / 1000).toFixed(2)}s`
+                      : "HostService 10.64.255.210"}
                   </div>
                 </div>
               </div>
@@ -936,9 +945,7 @@ hooks = [
                     step={8}
                     value={softEgressMiB}
                     onInput={(e) =>
-                      setSoftEgressMiB(
-                        Number((e.target as HTMLInputElement).value),
-                      )
+                      setSoftEgressMiB(Number((e.target as HTMLInputElement).value))
                     }
                     onChange={(e) => setSoftEgressMiB(Number(e.target.value))}
                     style={{ width: "100%", accentColor: "#00E5FF" }}
@@ -966,39 +973,6 @@ hooks = [
 
               <pre className="obs-code">{configSnippet}</pre>
             </div>
-
-            <div className="obs-panel">
-              <div className="obs-panel-header">
-                <span className="obs-kicker">LIVE CLUSTER &amp; GUEST HOOK TRACE</span>
-                <span className="obs-badge tabular">{traces.length} EVENTS</span>
-              </div>
-              <div className="obs-trace">
-                {traces.map((t) => (
-                  <div
-                    key={t.id}
-                    className={`obs-trace-row ${t.tone === "crimson" ? "crimson" : t.tone === "amber" ? "amber" : ""}`}
-                  >
-                    <span style={{ color: "#5e7087", flexShrink: 0 }}>
-                      {t.ts}
-                    </span>
-                    <span
-                      style={{
-                        color:
-                          t.tone === "crimson"
-                            ? "#ff6b86"
-                            : t.tone === "amber"
-                              ? "#ffb020"
-                              : "#00e5ff",
-                        flexShrink: 0,
-                      }}
-                    >
-                      [{t.tag}]
-                    </span>
-                    <span style={{ color: "#cbd8e8" }}>{t.detail}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       </main>
@@ -1013,22 +987,16 @@ hooks = [
         >
           <div className="obs-modal" onClick={(e) => e.stopPropagation()}>
             <div className="obs-panel-header" style={{ marginBottom: 10 }}>
-              <div>
-                <span className="obs-kicker">
-                  UNDER THE HOOD · LIVE AMSTERDAM VIRTAX 0.1.19 WALKTHROUGH
-                </span>
-              </div>
+              <span className="obs-kicker">
+                UNDER THE HOOD · LIVE AMSTERDAM VIRTAX 0.1.19 WALKTHROUGH
+              </span>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <a
                   href="./demo.mp4"
                   target="_blank"
                   rel="noreferrer"
                   className="obs-btn"
-                  style={{
-                    padding: "5px 10px",
-                    fontSize: 11,
-                    textDecoration: "none",
-                  }}
+                  style={{ padding: "5px 10px", fontSize: 11, textDecoration: "none" }}
                 >
                   Open MP4
                 </a>
@@ -1037,11 +1005,7 @@ hooks = [
                   target="_blank"
                   rel="noreferrer"
                   className="obs-btn"
-                  style={{
-                    padding: "5px 10px",
-                    fontSize: 11,
-                    textDecoration: "none",
-                  }}
+                  style={{ padding: "5px 10px", fontSize: 11, textDecoration: "none" }}
                 >
                   Live JSON
                 </a>

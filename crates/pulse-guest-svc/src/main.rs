@@ -7,6 +7,10 @@
 //!   - `/virtax.init.Guest/Configure`
 //!   - `/virtax.init.Guest/Hook` (`before-capture`, `after-start-from-point`, `after-wake`)
 //!   - `/virtax.pulse.Guest/Status` (returns sealed accounting epochs via `vx machine call` or `Hosted/Call`)
+//!
+//! On `after-start-from-point` (because CoW memory cloning inherits the root VM's RAM state),
+//! this service refreshes its identity by querying `vx-pulse-host` (`10.64.255.210:80/v1/whoami`),
+//! recording `forked_from_machine_id`, updating `machine_id`, and capturing `parent_point_id`.
 
 use anyhow::{bail, Context, Result};
 use pulse_protocol::{
@@ -21,9 +25,12 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context as TaskContext, Poll},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::net::UnixListener;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpStream, UnixListener},
+};
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::{
     body::BoxBody,
@@ -41,9 +48,19 @@ struct InnerState {
     parent_point_id: Option<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct PulseGuestServer {
     state: Arc<Mutex<InnerState>>,
+    host_svc_addr: String,
+}
+
+impl Default for PulseGuestServer {
+    fn default() -> Self {
+        Self::new(
+            std::env::var("PULSE_HOST_SVC_ADDR")
+                .unwrap_or_else(|_| "10.64.255.210:80".to_string()),
+        )
+    }
 }
 
 fn now_ms() -> u64 {
@@ -83,7 +100,70 @@ fn sample_branch_entropy_hex() -> String {
     format!("{:016x}", now_ms())
 }
 
+/// Queries `vx-pulse-host` `/v1/whoami` over plain HTTP/1.1 TCP (`10.64.255.210:80`)
+/// to discover this microVM's true post-fork `machine.id` and `virtax-pulse/parent-point` label.
+async fn query_host_whois(addr: &str) -> Option<(String, Option<String>)> {
+    for attempt in 0..6 {
+        let req_fut = async {
+            let mut stream = TcpStream::connect(addr).await.ok()?;
+            let req = format!(
+                "GET /v1/whoami HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).await.ok()?;
+            let mut resp = Vec::with_capacity(1024);
+            stream.read_to_end(&mut resp).await.ok()?;
+            let text = String::from_utf8_lossy(&resp);
+            let body = text.split_once("\r\n\r\n")?.1;
+            let json: serde_json::Value = serde_json::from_str(body).ok()?;
+            let mid = json
+                .get("machine")
+                .and_then(|m| m.get("id"))
+                .and_then(|v| v.as_str())?
+                .to_string();
+            let parent_point = json
+                .get("machine")
+                .and_then(|m| m.get("labels"))
+                .and_then(|l| l.get("virtax-pulse/parent-point"))
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            Some((mid, parent_point))
+        };
+
+        if let Ok(Some(res)) = tokio::time::timeout(Duration::from_millis(450), req_fut).await {
+            return Some(res);
+        }
+        if attempt < 5 {
+            tokio::time::sleep(Duration::from_millis(75)).await;
+        }
+    }
+    None
+}
+
 impl PulseGuestServer {
+    pub fn new(host_svc_addr: String) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(InnerState::default())),
+            host_svc_addr,
+        }
+    }
+
+    async fn refresh_identity_from_host(&self) {
+        let Some((real_id, label_parent)) = query_host_whois(&self.host_svc_addr).await else {
+            return;
+        };
+        let mut guard = self.state.lock().expect("guest mutex poisoned");
+        if !guard.snapshot.machine_id.is_empty() && guard.snapshot.machine_id != real_id {
+            let old_id = guard.snapshot.machine_id.clone();
+            guard.snapshot.forked_from_machine_id = Some(old_id);
+            guard.snapshot.machine_id = real_id;
+        } else if guard.snapshot.machine_id.is_empty() {
+            guard.snapshot.machine_id = real_id;
+        }
+        if label_parent.is_some() {
+            guard.parent_point_id = label_parent;
+        }
+    }
+
     fn handle_configure(&self, req: ConfigureRequest) -> ConfigureAnswer {
         let mut guard = self.state.lock().expect("guest mutex poisoned");
         guard.snapshot.machine_id = req.machine.clone();
@@ -99,8 +179,10 @@ impl PulseGuestServer {
         guard.snapshot.epoch_seq += 1;
         let seq = guard.snapshot.epoch_seq;
         let parent = guard.parent_point_id.clone();
+        let forked_from = guard.snapshot.forked_from_machine_id.clone();
         guard.snapshot.receipts.push(EpochReceipt {
             machine_id: req.machine,
+            forked_from_machine_id: forked_from,
             epoch_seq: seq,
             moment: "configured".to_string(),
             parent_point_id: parent,
@@ -113,8 +195,25 @@ impl PulseGuestServer {
         ConfigureAnswer { configured: true }
     }
 
-    fn handle_hook(&self, req: HookRequest) -> HookAnswer {
+    async fn handle_hook(&self, req: HookRequest) -> HookAnswer {
         let hook = VirtaxGuestHook::try_from(req.moment).unwrap_or(VirtaxGuestHook::BeforeCapture);
+
+        if matches!(
+            hook,
+            VirtaxGuestHook::AfterStartFromPoint | VirtaxGuestHook::AfterWake
+        ) {
+            let needs_refresh = hook == VirtaxGuestHook::AfterStartFromPoint
+                || self
+                    .state
+                    .lock()
+                    .expect("guest mutex poisoned")
+                    .parent_point_id
+                    .is_none();
+            if needs_refresh {
+                self.refresh_identity_from_host().await;
+            }
+        }
+
         let dirty_kb = if hook == VirtaxGuestHook::BeforeCapture {
             read_guest_dirty_kb()
         } else {
@@ -134,10 +233,12 @@ impl PulseGuestServer {
         guard.snapshot.epoch_seq += 1;
         let seq = guard.snapshot.epoch_seq;
         let machine_id = guard.snapshot.machine_id.clone();
+        let forked_from = guard.snapshot.forked_from_machine_id.clone();
         let parent = guard.parent_point_id.clone();
 
         let receipt = EpochReceipt {
             machine_id,
+            forked_from_machine_id: forked_from,
             epoch_seq: seq,
             moment: hook.as_kebab_str().to_string(),
             parent_point_id: parent,
@@ -147,6 +248,9 @@ impl PulseGuestServer {
             timestamp_ms: ts,
         };
         tracing::info!(
+            machine = %receipt.machine_id,
+            forked_from = ?receipt.forked_from_machine_id,
+            parent_point = ?receipt.parent_point_id,
             epoch = receipt.epoch_seq,
             moment = %receipt.moment,
             dirty_kb = receipt.guest_dirty_kb_before_sync,
@@ -164,7 +268,14 @@ impl PulseGuestServer {
         HookAnswer { done: true }
     }
 
-    fn handle_status(&self) -> JsonPayload {
+    async fn handle_status(&self) -> JsonPayload {
+        let needs_refresh = {
+            let guard = self.state.lock().expect("guest mutex poisoned");
+            guard.parent_point_id.is_none()
+        };
+        if needs_refresh {
+            self.refresh_identity_from_host().await;
+        }
         let guard = self.state.lock().expect("guest mutex poisoned");
         JsonPayload {
             json: serde_json::to_string(&guard.snapshot).unwrap_or_else(|_| "{}".to_string()),
@@ -213,8 +324,9 @@ impl Service<http::Request<BoxBody>> for PulseGuestServer {
                             Box<dyn Future<Output = Result<Response<Self::Response>, Status>> + Send>,
                         >;
                         fn call(&mut self, request: Request<HookRequest>) -> Self::Future {
-                            let ans = self.0.handle_hook(request.into_inner());
-                            Box::pin(async move { Ok(Response::new(ans)) })
+                            let srv = self.0.clone();
+                            let inner = request.into_inner();
+                            Box::pin(async move { Ok(Response::new(srv.handle_hook(inner).await)) })
                         }
                     }
                     let mut grpc = Grpc::new(ProstCodec::default());
@@ -228,8 +340,8 @@ impl Service<http::Request<BoxBody>> for PulseGuestServer {
                             Box<dyn Future<Output = Result<Response<Self::Response>, Status>> + Send>,
                         >;
                         fn call(&mut self, _request: Request<JsonPayload>) -> Self::Future {
-                            let ans = self.0.handle_status();
-                            Box::pin(async move { Ok(Response::new(ans)) })
+                            let srv = self.0.clone();
+                            Box::pin(async move { Ok(Response::new(srv.handle_status().await)) })
                         }
                     }
                     let mut grpc = Grpc::new(ProstCodec::default());
@@ -310,14 +422,35 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
     use pulse_protocol::GuestConfigureWhy;
+    use tokio::net::TcpListener;
 
-    #[test]
-    fn seals_epochs_across_configure_capture_fork_and_wake() {
-        let server = PulseGuestServer::default();
+    #[tokio::test]
+    async fn refreshes_fork_identity_from_host_whois_and_measures_hibernation() {
+        // Start a mock HostService `/v1/whoami` returning the forked VM's identity and parent point.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mock = tokio::spawn(async move {
+            for _ in 0..2 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"{"machine":{"id":"mch_fork_8","labels":{"virtax-pulse/parent-point":"pnt_base"}}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let server = PulseGuestServer::new(addr);
 
         let c = server.handle_configure(ConfigureRequest {
-            config: r#"{"parentPointId":"pnt_root_01"}"#.to_string(),
-            machine: "mch_test_01".to_string(),
+            config: r#"{"tenant":"alpha-lab"}"#.to_string(),
+            machine: "mch_root".to_string(),
             why: GuestConfigureWhy::Started as i32,
         });
         assert!(c.configured);
@@ -327,34 +460,54 @@ mod tests {
                 .handle_hook(HookRequest {
                     moment: VirtaxGuestHook::BeforeCapture as i32,
                 })
+                .await
                 .done
         );
+        // Simulate CoW fork waking on `mch_fork_8` -> must query `/v1/whoami` and refresh identity!
         assert!(
             server
                 .handle_hook(HookRequest {
                     moment: VirtaxGuestHook::AfterStartFromPoint as i32,
                 })
+                .await
                 .done
         );
         assert!(
             server
                 .handle_hook(HookRequest {
+                    moment: VirtaxGuestHook::BeforeCapture as i32,
+                })
+                .await
+                .done
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(
+            server
+                .handle_hook(HookRequest {
                     moment: VirtaxGuestHook::AfterWake as i32,
                 })
+                .await
                 .done
         );
 
-        let payload = server.handle_status();
+        let payload = server.handle_status().await;
         let snap: GuestPulseStateSnapshot = serde_json::from_str(&payload.json).unwrap();
-        assert_eq!(snap.machine_id, "mch_test_01");
-        assert_eq!(snap.epoch_seq, 4);
-        assert_eq!(snap.receipts.len(), 4);
-        assert_eq!(snap.receipts[1].moment, "before-capture");
-        assert_eq!(snap.receipts[2].moment, "after-start-from-point");
-        assert_eq!(snap.receipts[3].moment, "after-wake");
+        assert_eq!(snap.machine_id, "mch_fork_8");
+        assert_eq!(snap.forked_from_machine_id.as_deref(), Some("mch_root"));
+        assert_eq!(snap.epoch_seq, 5);
+        assert_eq!(snap.receipts.len(), 5);
+        assert_eq!(snap.receipts[0].machine_id, "mch_root");
+        assert_eq!(snap.receipts[2].machine_id, "mch_fork_8");
         assert_eq!(
-            snap.receipts[2].parent_point_id.as_deref(),
-            Some("pnt_root_01")
+            snap.receipts[2].forked_from_machine_id.as_deref(),
+            Some("mch_root")
         );
+        assert_eq!(snap.receipts[2].parent_point_id.as_deref(), Some("pnt_base"));
+        assert!(
+            snap.receipts[4].hibernation_duration_ms >= 20,
+            "expected hibernation_duration_ms >= 20, got {}",
+            snap.receipts[4].hibernation_duration_ms
+        );
+        mock.abort();
     }
 }

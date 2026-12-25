@@ -1,99 +1,241 @@
 {
   "measuredOn": "virtax-pulse-01 (45.77.139.14, AMD EPYC-Turin 4 vCPU, Linux 7.0.0-56-generic, Virtax 0.1.19)",
-  "timestampIso": "2026-12-25T05:27:33Z",
-  "execNoopMedianMs": 7.83,
+  "timestampIso": "2026-12-25T08:00:38Z",
+  "methodology": {
+    "warmupRunsDiscarded": 2,
+    "measuredRuns": 20,
+    "payloadMiB": 256,
+    "warmWriteMiB": 128,
+    "execNoopMedianMs": 5.343,
+    "srcMachineId": "mch_8b7e597f9f4586b7b185",
+    "dstMachineId": "mch_54ea4ca1e45a980b5ff3",
+    "dstIpv4": "10.64.0.4"
+  },
   "baseline": {
     "mode": "baseline_no_pulse_ebpf",
-    "eastWest256MiBGbpsRuns": [
-      8.714,
-      8.024,
-      8.318,
-      8.057,
-      7.948
+    "eastWest256MiBGbps": {
+      "runs": [
+        8.487,
+        8.126,
+        8.219,
+        9.226,
+        8.574,
+        9.014,
+        10.371,
+        8.153,
+        9.126,
+        8.715,
+        8.973,
+        9.792,
+        8.887,
+        9.825,
+        9.014,
+        8.748,
+        9.73,
+        8.382,
+        8.981,
+        8.897
+      ],
+      "median": 8.935,
+      "p95": 9.825,
+      "mean": 8.962,
+      "stddev": 0.6
+    },
+    "warmMemory128MiBWriteMs": {
+      "runs": [
+        12.745,
+        12.586,
+        12.505,
+        12.583,
+        13.622,
+        12.656,
+        12.548,
+        13.135,
+        12.516,
+        12.39,
+        12.59,
+        12.703,
+        12.82,
+        12.711,
+        12.405,
+        13.0,
+        12.706,
+        12.354,
+        12.617,
+        12.149
+      ],
+      "median": 12.604,
+      "p95": 13.135,
+      "mean": 12.667,
+      "stddev": 0.314
+    },
+    "hostServiceWhoIsAvgLatencyMs": 1.318,
+    "hostServiceWhoIsRunsMs": [
+      2.372,
+      2.09,
+      1.409,
+      1.547,
+      1.487,
+      1.711,
+      1.243,
+      1.168,
+      1.263,
+      1.165,
+      1.031,
+      1.457,
+      1.208,
+      1.175,
+      1.129,
+      1.208,
+      1.372,
+      1.787,
+      1.49,
+      0.926
     ],
-    "eastWest256MiBMedianGbps": 8.057,
-    "memory128MiBWriteMsRuns": [
-      2531.29,
-      100.35,
-      26.27,
-      25.88,
-      25.45
-    ],
-    "memory128MiBWriteMedianMs": 26.27,
-    "hostServiceWhoIsAvgLatencyMs": 2.311
+    "tapCountersDelta": {
+      "tx_packets": 0,
+      "tx_bytes": 0,
+      "east_west_bytes": 0,
+      "rx_packets": 0,
+      "rx_bytes": 0
+    }
   },
   "withPulseEbpf": {
-    "mode": "with_pulse_ebpf_kprobe_and_tc_pipe",
-    "eastWest256MiBGbpsRuns": [
-      8.221,
-      8.295,
-      8.205,
-      8.605,
-      8.083
+    "mode": "with_pulse_ebpf_kprobe_and_tcx",
+    "eastWest256MiBGbps": {
+      "runs": [
+        8.93,
+        8.209,
+        9.46,
+        11.37,
+        8.368,
+        8.708,
+        8.679,
+        8.829,
+        9.209,
+        9.225,
+        9.389,
+        9.12,
+        8.388,
+        8.161,
+        7.656,
+        8.428,
+        11.605,
+        9.05,
+        8.777,
+        10.591
+      ],
+      "median": 8.879,
+      "p95": 11.37,
+      "mean": 9.108,
+      "stddev": 1.018
+    },
+    "warmMemory128MiBWriteMs": {
+      "runs": [
+        14.259,
+        13.557,
+        12.786,
+        13.448,
+        14.011,
+        13.265,
+        12.948,
+        13.382,
+        12.772,
+        13.908,
+        13.444,
+        13.28,
+        13.244,
+        13.365,
+        13.602,
+        13.621,
+        13.327,
+        14.19,
+        13.198,
+        12.722
+      ],
+      "median": 13.373,
+      "p95": 14.19,
+      "mean": 13.416,
+      "stddev": 0.438
+    },
+    "hostServiceWhoIsAvgLatencyMs": 1.127,
+    "hostServiceWhoIsRunsMs": [
+      1.324,
+      1.591,
+      1.363,
+      0.914,
+      1.116,
+      1.144,
+      0.687,
+      0.924,
+      1.137,
+      0.885,
+      1.059,
+      1.22,
+      1.336,
+      0.946,
+      1.248,
+      0.868,
+      1.236,
+      1.441,
+      0.982,
+      1.115
     ],
-    "eastWest256MiBMedianGbps": 8.221,
-    "memory128MiBWriteMsRuns": [
-      3722.54,
-      90.12,
-      26.48,
-      24.35,
-      23.39
-    ],
-    "memory128MiBWriteMedianMs": 26.48,
-    "hostServiceWhoIsAvgLatencyMs": 2.295
+    "tapCountersDelta": {
+      "tx_packets": 121232,
+      "tx_bytes": 5376716472,
+      "east_west_bytes": 5376716472,
+      "rx_packets": 121232,
+      "rx_bytes": 5376716472
+    }
   },
   "delta": {
-    "eastWestThroughputDeltaPct": 2.04,
-    "memoryWriteLatencyDeltaPct": 0.8
+    "eastWestThroughputMedianDeltaPct": -0.63,
+    "eastWestThroughputCi95Pct": [
+      -4.39,
+      4.62
+    ],
+    "warmMemoryWriteLatencyMedianDeltaPct": 6.1,
+    "warmMemoryWriteLatencyCi95Pct": [
+      4.53,
+      7.73
+    ]
   },
+  "uniqueJitedProgramCount": 5,
   "jitedBpfPrograms": [
-    {
-      "name": "pulse_tap_tx",
-      "type": "sched_cls",
-      "bytes_xlated": 792,
-      "bytes_jited": 478,
-      "bytes_memlock": 4096
-    },
     {
       "name": "pulse_tap_rx",
       "type": "sched_cls",
-      "bytes_xlated": 416,
-      "bytes_jited": 263,
+      "bytes_xlated": 352,
+      "bytes_jited": 208,
       "bytes_memlock": 4096
     },
     {
-      "name": "pulse_virtax_mkwrite",
-      "type": "kprobe",
-      "bytes_xlated": 288,
-      "bytes_jited": 169,
+      "name": "pulse_tap_tx",
+      "type": "sched_cls",
+      "bytes_xlated": 800,
+      "bytes_jited": 477,
       "bytes_memlock": 4096
     },
     {
       "name": "pulse_virtax_fault",
       "type": "kprobe",
-      "bytes_xlated": 288,
-      "bytes_jited": 169,
+      "bytes_xlated": 696,
+      "bytes_jited": 425,
       "bytes_memlock": 4096
     },
     {
       "name": "pulse_virtax_map_pages",
       "type": "kprobe",
-      "bytes_xlated": 288,
-      "bytes_jited": 169,
+      "bytes_xlated": 696,
+      "bytes_jited": 425,
       "bytes_memlock": 4096
     },
     {
-      "name": "pulse_tap_tx",
-      "type": "sched_cls",
-      "bytes_xlated": 792,
-      "bytes_jited": 478,
-      "bytes_memlock": 4096
-    },
-    {
-      "name": "pulse_tap_rx",
-      "type": "sched_cls",
-      "bytes_xlated": 416,
-      "bytes_jited": 263,
+      "name": "pulse_virtax_mkwrite",
+      "type": "kprobe",
+      "bytes_xlated": 696,
+      "bytes_jited": 425,
       "bytes_memlock": 4096
     }
   ]

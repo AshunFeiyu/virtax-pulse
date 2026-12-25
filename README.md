@@ -2,9 +2,9 @@
 
 ![VirtaxPulse Cover](./assets/cover.png)
 
-Zero-intrusion CO-RE BTF eBPF metering, Copy-on-Write (`Point` & Disk) lineage cost attribution, and a 3-stage `Machine/Hibernate` + `Host --wakes` quota circuit-breaker built natively on **Virtax `0.1.19`**.
+CO-RE BTF eBPF metering, Copy-on-Write (`Point`) memory attribution reconciled against `/proc/<vmm>/smaps_rollup` `Pss`, and a cumulative 3-stage `Machine/Hibernate` + `Host --wakes` circuit-breaker built natively on **Virtax `0.1.19`**.
 
-VirtaxPulse targets three items on the official Virtax Roadmap (`eBPF programs`, `metering`, and `host & guest services`) without modifying `virtax-worker`, `virtax_host.ko`, or standard OCI guest images.
+VirtaxPulse targets three items on the Virtax Roadmap (`eBPF programs`, `metering`, and `host & guest services`) without modifying `virtax-worker`, `virtax_host.ko`, or standard OCI guest images.
 
 ---
 
@@ -12,45 +12,46 @@ VirtaxPulse targets three items on the official Virtax Roadmap (`eBPF programs`,
 
 | Check | Resource | What You Can Verify Immediately |
 | --- | --- | --- |
-| Live Cluster Console | [http://45.77.139.14:8088/](http://45.77.139.14:8088/) | Live Amsterdam Virtax `0.1.19` node (`Linux 7.0.0-56-generic`, `virtax_host.ko` ABI-2) running a 9-microVM CoW fork tree with real `Hibernate` and `Wake` actuation |
-| Live Kernel Telemetry API | [http://45.77.139.14:8088/api/live](http://45.77.139.14:8088/api/live) | Real-time JSON stream from `/sys/fs/bpf/virtax-pulse`, `/sys/fs/bpf/virtax-net` (34 maps), `/proc/<vmm>/smaps_rollup` `Pss`, and `vx machine list` |
-| Under-the-Hood Demo Video | [http://45.77.139.14:8088/?view=video](http://45.77.139.14:8088/?view=video) | 2-minute technical walkthrough (`<= 3:00` limit) covering live eBPF probes, 5-epoch CoW RAM inheritance, and HTTPS `Host --wakes` (`./demo.mp4`) |
-| 1-Command Local Audit | `npm install && npm test && cargo test --workspace` | Runs 3 TypeScript `virtax/testing` gRPC integration suites + 6 Rust protocol/hook/eBPF unit suites in `< 2s` with zero credentials |
+| Live Cluster Console | [http://45.77.139.14:8088/](http://45.77.139.14:8088/) | Live Amsterdam Virtax `0.1.19` node (`Linux 7.0.0-56-generic`, `virtax_host.ko` ABI-2) with real-time `smaps_rollup` `Pss` + `tcx` tap counters (`synthetic: false`). Use Judge Action PIN **`virtax-0119`** to toggle live `Hibernate` / `Wake` on `pulse-fork-8`. |
+| Live Kernel Telemetry API | [http://45.77.139.14:8088/api/live](http://45.77.139.14:8088/api/live) | Real-time JSON joined 1:1 from `vx machine list`, `/proc/<vmm>/fdinfo/*` -> `VIRTAX_TAPS`, `/proc/<vmm>/smaps_rollup`, and `/sys/fs/bpf/virtax-pulse`. Live `Pss` fluctuates as VMs serve HTTP traffic, hibernate, or wake; committed benchmark snapshots appear separately under `benchmarkSnapshot`. |
+| Health Endpoint | [http://45.77.139.14:8088/api/health](http://45.77.139.14:8088/api/health) | Returns `200 {"ok": true, "service": "virtax-pulse-console"}`; unknown `/api/*` and non-existent paths return `404` JSON. |
+| Under-the-Hood Demo Video | [http://45.77.139.14:8088/demo.mp4](http://45.77.139.14:8088/demo.mp4) | Fast-streaming `1080p` technical walkthrough (`<= 3:00`, HTTP `206` Range) covering live `tcx` probes, 5-epoch fork-aware `GuestService`, and `Host --wakes`. |
+| 1-Command Offline Audit | `npm install && npm test && cargo test --workspace` | Runs **18 automated tests** (`7` TypeScript + `11` Rust) with zero credentials in under `2s`. |
 
 ![VirtaxPulse Live Console](./assets/console-live.png)
 
 ---
 
-## Why Generic Container or VPS Metering Fails on Virtax
+## Three Virtax-Specific Problems Addressed
 
-1. **CoW Memory & Block Sharing Across `Point` Forks**: Capturing a `512 MiB` root machine into a Virtax `Point` (`pnt_bb8ef4e59550faaef68f`) and spawning 8 warm microVM clones provisions `4.50 GiB` of logical guest RAM while consuming only `260.5 MiB` (`0.25 GiB`) of host `virtax-vmm` Proportional Set Size (`Pss`) inside `virtax_host.ko`. Naive per-VM billing overcharges tenants by **`17.7x`** (and **`20.0x`** at 18 VMs: `459.7 MiB` `Pss` vs `9.00 GiB` provisioned).
-2. **Cloned Guest RAM & Stale In-Guest Counters**: Because `Point` forks clone live guest physical pages directly, conventional guest agents wake up inside every fork carrying identical pre-snapshot memory counters, timestamps, and correlation IDs. Accurate epoch accounting requires explicit Virtax `virtax.init.Guest` lifecycle hooks (`before-capture`, `after-start-from-point`, `after-wake`).
-3. **Unintended `Host --wakes` Revival by Public TLS Crawlers**: On our live Amsterdam cluster (`45.77.139.14`), Certificate Transparency scanners probed `https://wake-my2j83ux.45-77-139-14.sslip.io/` within 90 seconds of Let's Encrypt issuance. If a quota circuit-breaker calls `Machine/Hibernate` without first detaching the public `Host` route (`vx host route <id>` to `nowhere`), external scanners immediately wake the breached microVM back into worker RAM.
+1. **CoW Memory Sharing Across `Point` Forks**: Capturing a `512 MiB` root machine into a Virtax `Point` (`pnt_995b1c7ebe8c9d28d0e6`) and spawning 8 warm microVMs provisions `4,608.0 MiB` (`4.50 GiB`) of logical guest RAM. In our post-fork snapshot ([`BENCHMARK_LIVE_RESULTS.json`](./BENCHMARK_LIVE_RESULTS.json), `2026-12-25T07:42:20Z`), the sum of host `virtax-vmm` `smaps_rollup` `Pss` is **`213.1 MiB`** (`223,484,928 B`), a **`21.62x`** gap versus naive per-VM billing (`187.1 MiB` / **`24.63x`** while `pulse-fork-8` is hibernated). Backing sparse `pool.img` storage occupies **`522.3 MiB`** allocated out of `80.00 GiB` logical pool size.
+2. **Cloned Guest Identity & Stale Counters**: Because `Point` forks clone live guest RAM, a forked daemon wakes carrying the root machine's pre-snapshot state. VirtaxPulse's `vx-pulse-guest` listens to `virtax.init.Guest` (`before-capture`, `after-start-from-point`, `after-wake`), calls `http://10.64.255.210/v1/whoami` on fork startup to refresh `machine_id`, records `forked_from_machine_id` and `parent_point_id`, and reseeds 8-byte `/dev/urandom` branch entropy at every epoch.
+3. **Public TLS Scanners Waking Hibernated `Host --wakes` VMs**: Certificate Transparency scanners probe newly issued `sslip.io` certificates within minutes. Calling `Machine/Hibernate` without first detaching the public `Host` route allows external crawlers to immediately wake breached microVMs. `HibernateCircuitBreaker` executes `Machine/SetEgress` -> `Host/Route` + `Port/Route` detach -> `Machine/Hibernate` cumulatively (even on a direct `NORMAL` -> `HIBERNATE_FREEZE` jump) and persists detached route IDs in machine labels so `replenishAndWake` survives process restarts.
 
 ---
 
-## Architecture & Virtax `0.1.19` Native Integration
+## Architecture & Virtax `0.1.19` Integration
 
 ```mermaid
 flowchart LR
   subgraph Host["Linux 7.0 Worker (virtax-pulse-01 · 45.77.139.14)"]
     KMOD["virtax_host.ko (ABI 2)\nvirtax_memory_mkwrite / fault"]
-    TAPS["virtax-x* Taps\n/sys/fs/bpf/virtax-net (34 maps)"]
-    EBPF["pulse-ebpf (CO-RE BTF)\n3 kprobes (169B JIT) + TC_ACT_PIPE"]
-    AGENT["pulse-agent (:9477)\nsmaps_rollup Pss + BPF reader"]
-    HSVC["vx-pulse-host (10.64.255.210)\nHosted/WhoIs via worker.sock"]
+    TAPS["virtax-x* Taps\ntcx/ingress at_the_machine"]
+    EBPF["pulse-ebpf (CO-RE BTF, GPL-2.0-only)\n3 kprobes (425B) + tcx TCX_NEXT"]
+    AGENT["pulse-agent (127.0.0.1:9477)\nfdinfo + VIRTAX_TAPS + smaps_rollup"]
+    HSVC["vx-pulse-host (10.64.255.210)\nWhoIs + Bearer /v1/quotas/sync"]
   end
 
-  subgraph Guests["CoW MicroVM Lineage (net_ed39f3f27fe1da16247d)"]
-    ROOT["pulse-root (512 MiB)\nHOOK_BEFORE_CAPTURE #2"]
-    PNT["Point pnt_bb8ef4e5\nShared CoW Memory Pages"]
-    FORKS["pulse-fork-1..8\nHOOK_AFTER_START_FROM_POINT #3\nHOOK_AFTER_WAKE #5"]
+  subgraph Guests["CoW MicroVM Lineage (net_5297a356a26b7da8394b)"]
+    ROOT["pulse-root (mch_19cc1ca4)\nconfigured #1 · before-capture #2"]
+    PNT["Point pnt_995b1c7e\nShared CoW Memory Pages"]
+    FORKS["pulse-fork-1..8\nafter-start-from-point #3\nafter-wake #5 (forked_from root)"]
   end
 
-  subgraph Control["VirtaxPulse Control & SDK (@virtax-pulse/sdk)"]
-    LEDGER["CoW Lineage DAG Ledger\nCluster/Events Raft Stream"]
-    BRK["3-Stage Circuit-Breaker\n1. Machine/SetEgress\n2. Host/Route & Port/Route detach\n3. Machine/Hibernate + Host --wakes"]
-    UI["pulse-console (:8088)\nLive Topology + Policy Composer"]
+  subgraph Control["Control & SDK (@virtax-pulse/sdk)"]
+    LEDGER["CoW Lineage DAG Ledger\nsmaps_rollup Pss Reconciliation"]
+    BRK["Cumulative 3-Stage Breaker\n1. Machine/SetEgress\n2. Host/Route & Port/Route detach\n3. Machine/Hibernate + label persist"]
+    UI["pulse-console (:8088)\nPIN-Protected Live Gateway"]
   end
 
   KMOD --> EBPF
@@ -66,50 +67,56 @@ flowchart LR
 
 ### Component Breakdown
 
-| Component | Path | Virtax Primitive Used | Engineering Implementation |
+| Component | Path | Virtax Primitive Used | Implementation Detail |
 | --- | --- | --- | --- |
-| CO-RE BTF Kernel Probes | `crates/pulse-ebpf/` | `virtax_host.ko` symbols & `virtax-x*` tap netdevs | Attaches `kprobe/virtax_memory_mkwrite`, `kprobe/virtax_memory_fault`, and `kprobe/virtax_memory_map_pages` keyed by VMM `tgid`, plus `TC_ACT_PIPE` `sched_cls` ingress/egress counters on `virtax-x*` taps without touching `/sys/fs/bpf/virtax-net` |
-| Worker Telemetry Exporter | `crates/pulse-agent/` | `virtax-vmm` processes & pinned BPF maps | Joins `/proc/<vmm-pid>/smaps_rollup` (`Rss`, `Pss`, `Shared_*`, `Private_Dirty`) with `/sys/fs/bpf/virtax-pulse/*` maps and exposes JSON + Prometheus endpoints on `127.0.0.1:9477` |
-| Worker Host Service | `crates/pulse-host-svc/` | `[[cluster.host_services]]` (`10.64.255.210`) | Static `x86_64-unknown-linux-musl` OCI binary calling `/virtax.cluster.Hosted/WhoIs` over `worker.sock` so any guest VM can query its identity and quota receipt even when external egress is `deny 0.0.0.0/0` |
-| In-Guest Lifecycle Hook Service | `crates/pulse-guest-svc/` | `[[cluster.guest_services]]` (`virtax.init.Guest`) | Static `musl` Unix-socket gRPC daemon on `/run/virtax/services/vx-pulse-guest.sock` sealing monotonic epochs on `Configure`, `before-capture` (syncing dirty pages), `after-start-from-point` (reseeding 8-byte `/dev/urandom` branch entropy), and `after-wake` (recording exact hibernation duration in ms) |
-| CoW Lineage SDK & CLI | `packages/pulse-sdk/` | Official `virtax@0.1.19` gRPC SDK & `virtax/testing` | Consumes `Cluster/Events` to amortize shared `Point` memory and base CoW disk bytes across running sharers while charging dirty pages exclusively; drives the 3-stage circuit-breaker |
-| Live Telemetry Console | `apps/pulse-console/` | Control API + `pulse-agent` live gateway | React + Vite interface serving real-time CoW DAG packet flows, deep-link machine receipts (`?machine=mch_...`), `cluster.toml` policy composer, and live `Hibernate` / `Wake` controls |
+| CO-RE BTF Kernel Probes | `crates/pulse-ebpf/` | `virtax_host.ko` symbols & `virtax-x*` tap `tcx` hooks | Single authoritative C eBPF dataplane (`GPL-2.0-only`). `is_virtax_vmm_tgid()` inspects `task->group_leader->comm == "virtax-vmm"` to filter out unrelated processes while capturing `tokio-rt-worker` threads. `pulse_tap_tx` (`tcx/ingress`) and `pulse_tap_rx` (`tcx/egress`) return `TCX_NEXT` (`-1`) so probes run before Virtax's `at_the_machine` redirector without altering packets. Tap classification counts all Ethernet frames (IPv4/IPv6/ARP) before IPv4 CIDR matching. |
+| Worker Telemetry Exporter | `crates/pulse-agent/` | `virtax-vmm` processes & `/sys/fs/bpf/virtax-net/VIRTAX_TAPS` | Default bind `127.0.0.1:9477`. Joins each `virtax-vmm` PID 1:1 via `/proc/<pid>/fdinfo/*` (`iff: virtax-x*`) and `VIRTAX_TAPS` (`ifindex -> guest_ipv4`), parses `smaps_rollup` (`shared_amortized_pss_bytes + private_bytes == pss_bytes`), checks real `bpftool -j net show` attachment (reporting `attach_error` on failure), and reads `/var/lib/virtax/pool.img` sparse allocation. |
+| Worker Host Service | `crates/pulse-host-svc/` | `[[cluster.host_services]]` (`10.64.255.210`) | Static `musl` OCI binary calling `/virtax.cluster.Hosted/WhoIs` over `worker.sock`. `POST /v1/quotas/sync` requires `Authorization: Bearer <sync_token>` (`401`/`403` otherwise); `sync_token` is stripped from `/v1/whoami` responses. |
+| In-Guest Lifecycle Hook Service | `crates/pulse-guest-svc/` | `[[cluster.guest_services]]` (`virtax.init.Guest`) | Static `musl` Unix-socket gRPC daemon sealing monotonic epochs on `Configure`, `before-capture`, `after-start-from-point`, and `after-wake`. Queries `10.64.255.210/v1/whoami` on fork startup and wake to refresh `machine_id` and record `forked_from_machine_id` and `parent_point_id`. |
+| CoW Lineage SDK & CLI | `packages/pulse-sdk/` | Official `virtax@0.1.19` gRPC SDK & `virtax/testing` | Reconciles ledger attribution directly to real `smaps_rollup` `Pss` (`0 B` drift), handles multi-depth nested `Point` trees, and runs the cumulative 3-stage `HibernateCircuitBreaker` with label-persisted route recovery. |
+| Live Console & Gateway | `apps/pulse-console/`, `deploy/serve_console.py` | Control API + `pulse-agent` JSON | Zero synthetic machine fields. `1.5s` TTL cache, bounded concurrency (`32`), `os.path.commonpath` static guard, `404` JSON on unknown paths, `64 KiB` chunked HTTP `206` MP4 streaming, and `X-Pulse-Pin`-protected `POST /api/action` (`400`/`401`/`429` JSON handling). |
 
 ---
 
-## Quantitative Benchmarks (Live Hardware: `45.77.139.14`)
+## Verified Measurements (`45.77.139.14`)
 
-All hardware benchmarks were executed on `virtax-pulse-01` (`45.77.139.14`, Vultr `VX1` Amsterdam, 4 vCPU AMD EPYC-Turin, 16 GiB RAM, Ubuntu 24.04 upgraded to Linux `7.0.0-56-generic` with `/sys/kernel/btf/vmlinux`, Virtax `0.1.19`). Full raw payloads are committed in [`BENCHMARK_LIVE_RESULTS.json`](./BENCHMARK_LIVE_RESULTS.json) and [`BENCHMARK_OVERHEAD_RESULTS.json`](./BENCHMARK_OVERHEAD_RESULTS.json).
+Hardware: Vultr `VX1` Amsterdam (`virtax-pulse-01`), 4 vCPU AMD EPYC-Turin, 16 GiB RAM, Ubuntu 24.04 on Linux `7.0.0-56-generic` (`virtax_host.ko` ABI-2), Virtax `0.1.19`. Raw JSON payloads: [`BENCHMARK_LIVE_RESULTS.json`](./BENCHMARK_LIVE_RESULTS.json) and [`BENCHMARK_OVERHEAD_RESULTS.json`](./BENCHMARK_OVERHEAD_RESULTS.json).
 
-### 1. CoW Memory Attribution vs. Naive Per-VM Billing
+### 1. Live Snapshot vs. Committed Benchmark Snapshot
 
-| Cluster Workload | Logical Provisioned RAM | Measured Host `virtax-vmm` `Pss` | Measured `Private_Dirty` | Naive Overbilling Factor | VirtaxPulse Ledger Property |
+| Measurement | Provisioned RAM | Measured `virtax-vmm` `Pss` | Measured `Private_Dirty` | Ratio vs. Per-VM Billing | Drift vs. `smaps_rollup` |
 | --- | --- | --- | --- | --- | --- |
-| 1 Root + 8 CoW `Point` Forks (9 x `512 MiB` running) | `4,608.0 MiB` (`4.50 GiB`) | `260.5 MiB` (`0.25 GiB`) | `208.1 MiB` | **`17.7x`** | $\sum \text{Effective}_i = \text{Physical Pool Footprint}$ (`< 1 KiB` drift) |
-| 1 Root + 8 Forks (1 Fork Hibernated via Stage-3) | `4,608.0 MiB` (`4.50 GiB`) | `317.4 MiB` (`0.31 GiB`) | `263.8 MiB` | **`14.4x`** | Hibernated VM (`mch_937ac5a1`) drops to **`0 MiB`** worker RAM; shared CoW layer re-amortizes across 8 active sharers |
-| 2 Roots + 16 CoW `Point` Forks (18 x `512 MiB` peak) | `9,216.0 MiB` (`9.00 GiB`) | `459.7 MiB` (`0.45 GiB`) | `396.9 MiB` | **`20.0x`** | `8,389` `virtax_memory_mkwrite` CoW page splits tracked across `116,965` faults |
+| Post-fork 9 running VMs (`BENCHMARK_LIVE_RESULTS.json`, `2026-12-25T07:42:20Z`) | `4,608.0 MiB` (`4.50 GiB`) | `213.1 MiB` (`223,484,928 B`) | `189.9 MiB` (`199,118,848 B`) | **`21.62x`** | **`0 B`** |
+| Same 9 VMs with `pulse-fork-8` hibernated (`0 MiB` worker RAM) | `4,608.0 MiB` (`4.50 GiB`) | `187.1 MiB` (`196,200,448 B`) | — | **`24.63x`** | **`0 B`** |
 
-### 2. A/B Kernel eBPF Dataplane Overhead (`5` Runs Each)
+Live `/api/live` reflects current host memory residency as VMs serve HTTP traffic, hibernate, or wake; values naturally rise above the cold post-fork `213.1 MiB` snapshot as guests write pages. Note that `mkwriteCalls` (`5,438` in the snapshot, `66,968` faults) measures `virtax-vmm`-filtered `virtax_memory_mkwrite` kprobe entry hits. Disk attribution reports logical vs sparse `pool.img` allocation (`522.3 MiB / 80.00 GiB`) rather than claiming per-disk CoW savings in the snapshot (`naiveTotalDiskBytes == truePhysicalDiskBytes`).
 
-| Metric | Baseline (No Pulse eBPF) | With `pulse-ebpf` (`3 kprobes` + `TC_ACT_PIPE`) | Delta / Overhead | Probe Footprint |
+### 2. Statistical A/B Kernel eBPF Dataplane Overhead (`n = 20` + `2` Warm-Ups)
+
+Executed via [`deploy/bench_ebpf_overhead.py`](./deploy/bench_ebpf_overhead.py) between `pulse-fork-1` (`mch_8b7e597f9f4586b7b185`) and `pulse-fork-2` (`mch_54ea4ca1e45a980b5ff3`, `10.64.0.4`) using kernel-`sendfile()` `httpd` + `wget` (`256 MiB` payload), with `bpftool prog show` confirming **5 unique JITed programs** (`0` duplicates).
+
+| Metric | Baseline (No Pulse eBPF) | With `pulse-ebpf` (`5` Unique Progs) | Median Delta & 95% Bootstrap CI | Kernel Footprint |
 | --- | --- | --- | --- | --- |
-| East-West VM-to-VM `256 MiB` TCP Throughput (median) | `8.057 Gbps` | `8.221 Gbps` | `+2.04%` (zero degradation, within variance) | `pulse_tap_tx`: `478 B` JITed / `pulse_tap_rx`: `263 B` JITed |
-| Warm `128 MiB` Memory Page-Write Latency (median) | `26.27 ms` | `26.48 ms` | **`+0.80%`** (`+0.21 ms`) | `pulse_virtax_mkwrite`: **`169 B` JITed** (`288 B` xlated) |
-| `vx-pulse-host` (`10.64.255.210`) `Hosted/WhoIs` Auth Latency | `2.311 ms` | `2.295 ms` | `-0.69%` (`0.00 ms` penalty) | Unix socket `/run/virtax-worker/worker.sock` |
+| East-West `256 MiB` TCP Throughput (median / p95 / stddev) | `8.935` / `9.825` / `0.600 Gbps` | `8.879` / `11.370` / `1.018 Gbps` | `-0.63%` (`[-4.39%, +4.62%]`) | `pulse_tap_tx`: `477 B` JIT / `pulse_tap_rx`: `208 B` JIT (`TCX_NEXT`) |
+| `tap_counters` Kernel BPF Map Delta (20 × `256 MiB`) | `0` pkts / `0 B` | **`121,232` pkts / `5,376,716,472 B` (`5.01 GiB`)** | Exact match on both TX and RX (`east_west_bytes`) | `BPF_MAP_TYPE_HASH` |
+| Warm `128 MiB` Memory Write Latency (median / p95 / stddev) | `12.604` / `13.135` / `0.314 ms` | `13.373` / `14.190` / `0.438 ms` | **`+6.10%`** (`+0.77 ms`, `[+4.53%, +7.73%]`) | `3` kprobes: `425 B` JIT each (`group_leader->comm` read on entry) |
+| `vx-pulse-host` (`10.64.255.210`) `WhoIs` Median Latency (`n=20`) | `1.318 ms` | `1.127 ms` | `-0.191 ms` (within noise) | Unix socket `worker.sock` |
 
-### 3. End-to-End Lifecycle & 5-Epoch CoW Guest Hook Verification
+Honest measurement note: `warmMemoryWriteLatencyMedianDeltaPct` shows a statistically measurable `+6.10%` (`+0.77 ms`) write-path overhead because each `virtax_memory_mkwrite` / `fault` / `map_pages` kprobe invocation reads `task->group_leader->comm` via `bpf_probe_read_kernel`. Replacing that string read with a user-space-populated `tgid` allowlist map is the logical next optimization. East-West TCP throughput (`-0.63%`, CI spanning zero) shows no measurable throughput regression across `5.01 GiB` of live `tcx` packet inspection.
 
-Measured on `mch_937ac5a1301627849a34` (`pulse-fork-8`) forked from `pnt_bb8ef4e59550faaef68f`:
+### 3. Five-Epoch Fork-Aware `GuestService` & Circuit-Breaker Timings
 
-| Epoch | Virtax Lifecycle Event | Branch Entropy (`/dev/urandom`) | Measured Operation Latency | Verified Invariant |
-| --- | --- | --- | --- | --- |
-| `#1` | `Guest/Configure` on `pulse-root` boot | `5f213b8a79005d43` | `4,298.2 ms` (cold OCI pull + boot) | Initial tenant config (`alpha-lab`) sealed |
-| `#2` | `HOOK_BEFORE_CAPTURE` before `Point` creation | `2f5fcd7dad340fa2` | `1,049.1 ms` (`Point` capture ready) | Dirty filesystem buffers synced prior to CoW freeze |
-| `#3` | `HOOK_AFTER_START_FROM_POINT` on `pulse-fork-8` | `a2b9a75bcd643485` | `2,569.8 ms` (median across 8 parallel forks) | Inherited epochs `#1..#2` in CoW RAM + reseeded unique fork entropy |
-| `#4` | `HOOK_BEFORE_CAPTURE` on Stage-3 `Machine/Hibernate` | `d4efa3742e64330f` | `1,486.1 ms` (worker RAM freed to `0 MiB`) | `Host/Route` detached; `56 KiB` guest dirty pages flushed |
-| `#5` | `HOOK_AFTER_WAKE` via external HTTPS `Host --wakes` | `935a7a22f94d8120` | `1,223.1 ms` (`HTTP/2 200 virtax-pulse-ok`) | Exact `hibernation_duration_ms: 2113` recorded; zero compute billed while frozen |
+Measured on `pulse-fork-8` (`mch_55a476473e7eeca9548d`), forked from `pulse-root` (`mch_19cc1ca41e11bf25310a`) via `pnt_995b1c7ebe8c9d28d0e6`:
 
-Under Stage-1 `Machine/SetEgress` lockdown (`deny 0.0.0.0/0` on `mch_3c26f56b8ef8eee098ed`, applied in `377.4 ms`), external traffic to `1.1.1.1` was dropped (`externalBlockedUnderZeroEgress: true`) while internal queries to `http://10.64.255.210/v1/whoami` succeeded (`hostServiceReachableUnderZeroEgress: true`).
+| Epoch | Moment | Recorded `machine_id` | `forked_from_machine_id` | `parent_point_id` | Entropy | Latency / Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `#1` | `configured` | `mch_19cc1ca4...` | `null` | `null` | `4c54eec70f02fdbd` | `3,727.5 ms` cold OCI boot |
+| `#2` | `before-capture` | `mch_19cc1ca4...` | `null` | `null` | `b089d0b4589104fd` | `833.2 ms` `Point` capture |
+| `#3` | `after-start-from-point` | **`mch_55a47647...`** | **`mch_19cc1ca4...`** | **`pnt_995b1c7e...`** | `3fbe60116d68dcb1` | `2,971.7 ms` median fork (`8`-way total `24.18 s`) |
+| `#4` | `before-capture` | **`mch_55a47647...`** | **`mch_19cc1ca4...`** | **`pnt_995b1c7e...`** | `b94fe9646f19f0d2` | Stage-2 `Host/Route` detach `494.3 ms` + Stage-3 `Hibernate` `1,160.9 ms` |
+| `#5` | `after-wake` | **`mch_55a47647...`** | **`mch_19cc1ca4...`** | **`pnt_995b1c7e...`** | `2f2f68177cece832` | `1,373.2 ms` wake; `hibernation_duration_ms: 4899` |
+
+Under Stage-1 `Machine/SetEgress` lockdown (`637.7 ms`, `deny 0.0.0.0/0` on `pulse-fork-7` `mch_e461bf076ea2e403c147`), external egress to `1.1.1.1` was blocked (`externalBlockedUnderZeroEgress: true`) while internal `10.64.255.210` remained reachable (`hostServiceReachableUnderZeroEgress: true`) and `/v1/quota` returned a Bearer-synced receipt (`stage: "THROTTLE_EGRESS"`, `cost_units: 0.0291`). Unauthenticated `POST /v1/quotas/sync` returns `HTTP 401`.
 
 ---
 
@@ -117,44 +124,25 @@ Under Stage-1 `Machine/SetEgress` lockdown (`deny 0.0.0.0/0` on `mch_3c26f56b8ef
 
 ### 1. Zero-Secret Offline Verification (macOS or Linux, `< 2` Minutes)
 
-Requires Node.js `>= 22` and Rust `>= 1.80` (`cargo`). No live cluster or API key is required; the TypeScript test suite boots Virtax's official `virtax/testing` wire-compatible gRPC control plane locally.
+Requires Node.js `>= 22` and Rust `>= 1.80`.
 
 ```bash
-# 1. Install workspace dependencies and run the virtax/testing integration suite (3/3 tests)
 npm install
-npm test
-
-# 2. Run the CLI fork-storm & 3-stage circuit-breaker verification report
-npm run build --workspace=@virtax-pulse/sdk
-node packages/pulse-sdk/dist-test/src/cli.js verify
-
-# 3. Run all Rust protocol, GuestService hook, HostService WhoIs, and eBPF classifier tests (6/6 tests)
-cargo test --workspace
-
-# 4. Launch the interactive web console locally (falls back to verified Amsterdam telemetry if offline)
-npm run dev:console
+npm test                  # 7 TypeScript tests (CoW DAG, smaps drift, cumulative Host/Route detach + restart, real node:http2 gRPC Guest svc)
+cargo test --workspace    # 11 Rust tests (ABI struct parity, golden raw-wire PlacedMachine, async WhoIs fork refresh, Bearer 401 guard)
+npm run dev:console       # Optional local console UI dev server
 ```
 
 ### 2. Deploying on a Real Virtax `0.1.19` Cluster (Linux `6.17+` / `7.0` with BTF & KVM)
 
-1. Build static `x86_64-unknown-linux-musl` OCI service binaries and push `vx-pulse-host` and `vx-pulse-guest` to your cluster registry:
+1. Build static `musl` OCI binaries with `./deploy/build-services-linux.sh` and push both tag (`:0.2.0`) and `sha256_<digest>` manifests to your cluster registry.
+2. Configure `[[cluster.host_services]]` (`10.64.255.210`, with `sync_token`) and `[[cluster.guest_services]]` in `cluster.toml` following [`deploy/cluster.single-node.toml.example`](./deploy/cluster.single-node.toml.example) and run `virtax-install up cluster.toml`.
+3. Compile `crates/pulse-ebpf/bpf/pulse_ebpf.bpf.c` against `/sys/kernel/btf/vmlinux` and run [`deploy/reload_ebpf.sh`](./deploy/reload_ebpf.sh) (uses `libbpf.so.1` `bpf_prog_detach2` to cleanly reload `pulse_tap_*` without touching Virtax's `at_the_machine` link).
+4. Start `pulse-agent` (`127.0.0.1:9477`) and reproduce both benchmarks:
    ```bash
-   ./deploy/build-services-linux.sh
-   ```
-2. Register `[[cluster.host_services]]` (`at = "10.64.255.210"`) and `[[cluster.guest_services]]` (`hooks = ["before-capture", "after-start-from-point", "after-wake"]`) in `cluster.toml` following [`deploy/cluster.single-node.toml.example`](./deploy/cluster.single-node.toml.example), then apply with `virtax-install up cluster.toml`.
-3. Compile and auto-attach the CO-RE BTF kernel probes against the running host kernel's `/sys/kernel/btf/vmlinux`:
-   ```bash
-   bpftool btf dump file /sys/kernel/btf/vmlinux format c > crates/pulse-ebpf/bpf/vmlinux.h
-   clang-18 -O2 -g -target bpf -D__TARGET_ARCH_x86 -Icrates/pulse-ebpf/bpf \
-     -c crates/pulse-ebpf/bpf/pulse_ebpf.bpf.c -o /opt/virtax-pulse/ebpf/pulse_ebpf.bpf.o
-   mkdir -p /sys/fs/bpf/virtax-pulse
-   bpftool prog loadall /opt/virtax-pulse/ebpf/pulse_ebpf.bpf.o /sys/fs/bpf/virtax-pulse \
-     pinmaps /sys/fs/bpf/virtax-pulse autoattach
-   ```
-4. Start `pulse-agent` (`127.0.0.1:9477`) and run the live hardware benchmark against your cluster:
-   ```bash
-   VIRTAX_API=<control-ip>:7400 VIRTAX_API_KEY=<operator-key> \
-     node packages/pulse-sdk/dist-test/src/cli.js live-bench
+   VIRTAX_API=<control-ip> VIRTAX_API_KEY=<key> VIRTAX_SSH_HOST=root@<worker-ip> \
+     PULSE_SYNC_TOKEN=<token> node packages/pulse-sdk/dist-test/src/cli.js live-bench --keep-live > BENCHMARK_LIVE_RESULTS.json
+   python3 deploy/bench_ebpf_overhead.py > BENCHMARK_OVERHEAD_RESULTS.json
    ```
 
 ---
@@ -163,37 +151,24 @@ npm run dev:console
 
 ```text
 .
-├── apps/pulse-console/          # React + Vite live topology visualizer & cluster.toml policy composer
-├── assets/                      # Brand mark (512x512), 16:9 architecture cover, and live console capture
+├── apps/pulse-console/             # React + Vite live console, policy composer & fast-streaming demo.mp4
+├── assets/                         # Brand mark, 16:9 architecture cover, and live console capture
 ├── crates/
-│   ├── pulse-ebpf-common/       # Shared #[repr(C)] no_std BPF map structs & Virtax CIDR classifier
-│   ├── pulse-ebpf/              # CO-RE BTF C probes (pulse_ebpf.bpf.c) + aya-ebpf Rust crate
-│   ├── pulse-protocol/          # Wire-exact prost definitions for virtax.init.Guest & virtax.cluster.Hosted
-│   ├── pulse-guest-svc/         # Unix-socket gRPC GuestService (5-epoch CoW & hibernate lifecycle hooks)
-│   ├── pulse-host-svc/          # Worker HostService (10.64.255.210) authenticating VMs via Hosted/WhoIs
-│   └── pulse-agent/             # Worker smaps_rollup Pss + pinned BPF telemetry exporter (:9477)
-├── deploy/                      # Static musl build script, example cluster.toml, and HTTP Range console gateway
-├── packages/pulse-sdk/          # @virtax-pulse/sdk CoW lineage ledger, 3-stage breaker, vx-pulse CLI & tests
-├── proto/virtax/                # Vendored official Virtax 0.1.19 .proto definitions (Apache-2.0)
-├── BENCHMARK_LIVE_RESULTS.json  # Verified 9-VM / 18-VM CoW fork, hibernate, and wake hardware telemetry
-└── BENCHMARK_OVERHEAD_RESULTS.json # Verified 5-run A/B kernel eBPF throughput & memory write benchmark
+│   ├── pulse-ebpf-common/          # Shared #[repr(C)] no_std map structs (72B / 24B ABI parity) + CIDR classifier
+│   ├── pulse-ebpf/bpf/             # Authoritative Linux CO-RE BTF C probes (GPL-2.0-only, tcx TCX_NEXT)
+│   ├── pulse-protocol/             # Wire-exact prost definitions + golden raw-wire PlacedMachine test
+│   ├── pulse-guest-svc/            # Unix-socket gRPC GuestService (5-epoch fork-aware WhoIs refresh)
+│   ├── pulse-host-svc/             # Worker HostService (10.64.255.210, WhoIs + Bearer /v1/quotas/sync)
+│   └── pulse-agent/                # Loopback smaps_rollup + VIRTAX_TAPS + BPF exporter (127.0.0.1:9477)
+├── deploy/                         # reload_ebpf.sh, bench_ebpf_overhead.py, serve_console.py, musl build script
+├── packages/pulse-sdk/             # @virtax-pulse/sdk CoW ledger, cumulative 3-stage breaker, CLI & 7 tests
+├── proto/virtax/                   # Vendored Virtax 0.1.19 .proto definitions (Apache-2.0)
+├── BENCHMARK_LIVE_RESULTS.json     # Verified 9-VM CoW snapshot, 5-epoch fork lineage & /v1/quota receipt
+└── BENCHMARK_OVERHEAD_RESULTS.json # Verified n=20 (+2 warm-up) A/B eBPF overhead & 5.01 GiB BPF map proof
 ```
-
----
-
-## What Was Built During the Hackathon
-
-Every application, kernel probe, service daemon, SDK module, test suite, and UI component in this repository was designed, implemented, and deployed from scratch during the **Virtax Holiday Hackathon** (December 24–25, 2026):
-
-1. **CO-RE BTF eBPF Dataplane (`crates/pulse-ebpf`, `crates/pulse-ebpf-common`, `crates/pulse-agent`)**: Authored from scratch against `virtax_host.ko` (`ABI 2`) kernel symbols (`virtax_memory_mkwrite`, `virtax_memory_fault`, `virtax_memory_map_pages`) and `virtax-x*` tap interfaces on Linux `7.0.0-56-generic`.
-2. **Native Virtax Host & Guest Services (`crates/pulse-protocol`, `crates/pulse-host-svc`, `crates/pulse-guest-svc`)**: Authored from scratch in static `musl` Rust implementing `virtax.cluster.Hosted/WhoIs` and `virtax.init.Guest` (`Configure` + `Hook` across `before-capture`, `after-start-from-point`, and `after-wake`).
-3. **CoW Lineage Attribution Engine & 3-Stage Circuit-Breaker (`packages/pulse-sdk`)**: Authored from scratch on top of the official `virtax@0.1.19` TypeScript SDK and `virtax/testing` harness.
-4. **Live Amsterdam Cluster & Interactive Console (`apps/pulse-console`, `deploy/serve_console.py`)**: Built and deployed live at `http://45.77.139.14:8088/` backed by a dedicated bare-metal-KVM Virtax `0.1.19` node (`virtax-pulse-01`).
-
-Pre-existing third-party dependencies are standard open-source packages (`virtax@0.1.19`, `tonic`, `prost`, `axum`, `tokio`, `react`, `vite`) plus the unmodified `.proto` schema files in `proto/virtax/` copied from the official `virtax@0.1.19` SDK (`Apache-2.0`).
 
 ---
 
 ## License
 
-Apache-2.0 for all user-space Rust crates, TypeScript SDK/CLI packages, and web console code; `GPL-2.0-only` (or `Dual MIT/GPL`) for Linux kernel eBPF probe code under `crates/pulse-ebpf/` as required by the kernel BPF verifier. See [`LICENSE`](./LICENSE).
+Apache-2.0 for all user-space Rust crates, TypeScript SDK/CLI packages, and web console code; `GPL-2.0-only` for Linux kernel eBPF probe code under `crates/pulse-ebpf/bpf/`. See [`LICENSE`](./LICENSE).

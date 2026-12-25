@@ -71,7 +71,7 @@
     </text>
 
     <text x="0" y="364" fill="#8EA2BA" font-family="'Inter', -apple-system, sans-serif" font-size="21" font-weight="400">
-      Zero-intrusion kprobe/virtax_memory_mkwrite + TC_ACT_PIPE eBPF
+      virtax-vmm-filtered kprobe/virtax_memory_mkwrite + tcx TCX_NEXT
     </text>
     <text x="0" y="396" fill="#8EA2BA" font-family="'Inter', -apple-system, sans-serif" font-size="21" font-weight="400">
       attribution paired with Hosted/WhoIs, Guest hooks &amp; Host --wakes.
@@ -84,22 +84,22 @@
         CoW PSS SAVINGS
       </text>
       <text x="20" y="82" fill="#00E5FF" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="42" font-weight="700">
-        17.7×
+        21.6×
       </text>
       <text x="20" y="103" fill="#94A6BC" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="12.5">
-        0.25 vs 4.50 GiB RAM
+        213.1 MiB vs 4.50 GiB
       </text>
 
       <g transform="translate(232, 0)">
         <rect width="212" height="116" rx="12" fill="#0B1018" stroke="#94B3D6" stroke-opacity="0.22" stroke-width="1.5"/>
         <text x="20" y="34" fill="#5E7087" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="13" letter-spacing="1.4">
-          EBPF OVERHEAD
+          TCX DATAPLANE
         </text>
         <text x="20" y="82" fill="#F4F8FC" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="42" font-weight="700">
-          +0.8%
+          -0.6%
         </text>
         <text x="20" y="103" fill="#94A6BC" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="12.5">
-          169B JIT · 8.22 Gbps
+          8.88 Gbps · 5.01 GiB BPF
         </text>
       </g>
 
@@ -112,7 +112,7 @@
           0 MiB
         </text>
         <text x="20" y="103" fill="#FF6B86" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="12.5">
-          1.22s HTTPS Auto-Wake
+          1.16s Freeze · 1.37s Wake
         </text>
       </g>
     </g>
@@ -133,7 +133,7 @@
 
     <!-- Bay Header -->
     <text x="34" y="42" fill="#5E7087" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="13.5" letter-spacing="1.6">
-      LIVE TOPOLOGY · PNT_BB8EF4E59550FAAEF68F · WORKER-0
+      LIVE TOPOLOGY · PNT_995B1C7EBE8C9D28D0E6 · WORKER-0
     </text>
     <rect x="706" y="21" width="188" height="28" rx="14" fill="#00E5FF" fill-opacity="0.11" stroke="#00E5FF" stroke-opacity="0.42"/>
     <circle cx="724" cy="35" r="4.5" fill="#00E5FF"/>
@@ -152,7 +152,7 @@
         pulse-root
       </text>
       <text x="84" y="90" text-anchor="middle" fill="#94A6BC" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="13">
-        512 MiB · 10.64.0.11
+        512 MiB · 10.64.0.2
       </text>
       <text x="84" y="112" text-anchor="middle" fill="#5E7087" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="11.5">
         before-capture #2
@@ -186,7 +186,7 @@
         CoW MEMORY POINT
       </text>
       <text x="97" y="68" text-anchor="middle" fill="#F4F8FC" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="17" font-weight="700">
-        pnt_bb8ef4e5
+        pnt_995b1c7e
       </text>
 
       <!-- Geometric core inside Point card -->
@@ -194,10 +194,10 @@
       <circle cx="97" cy="116" r="6" fill="#00E5FF"/>
 
       <text x="97" y="176" text-anchor="middle" fill="#94A6BC" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="12.5">
-        kprobe mkwrite: 8,389
+        kprobe mkwrite: 5,438
       </text>
       <text x="97" y="199" text-anchor="middle" fill="#00E5FF" font-family="'JetBrains Mono', 'SF Mono', monospace" font-size="12.5">
-        116,965 CoW faults
+        66,968 CoW faults
       </text>
     </g>
 

@@ -6,37 +6,37 @@
   "scenes": [
     {
       "id": 0,
-      "title": "Cold Open — 17.7x CoW Overbilling & Instant Freeze",
+      "title": "Cold Open — 21.6x CoW Overbilling & Instant Freeze",
       "lead_ms": 380,
       "tail_ms": 720,
       "sentences": [
         [
           "Forking nine microVMs from a Virtax Point provisions 4.5 gigabytes,",
-          "yet consumes just 260 megabytes of physical host RAM."
+          "yet consumes just 213 megabytes of host virtax-vmm Pss."
         ],
         [
-          "Naive billing overcharges 17.7x — VirtaxPulse meters true CoW pages",
-          "and freezes quota breaches in milliseconds via Linux 7.0 eBPF."
+          "Per-VM billing overcharges 21.6x — VirtaxPulse reconciles real smaps",
+          "and freezes quota breaches in 1.16 seconds via Linux 7.0 eBPF."
         ]
       ]
     },
     {
       "id": 1,
-      "title": "Under the Hood — virtax_host.ko eBPF & 5-Epoch Hooks",
+      "title": "Under the Hood — virtax_host.ko eBPF & 5-Epoch Fork Hooks",
       "lead_ms": 420,
       "tail_ms": 760,
       "sentences": [
         [
-          "On the Linux 7.0 worker, 169-byte JIT kprobes hook virtax_memory_mkwrite,",
-          "counting exact CoW page splits alongside TC_ACT_PIPE tap filters."
+          "On the Linux 7.0 worker, virtax-vmm-filtered kprobes hook mkwrite,",
+          "while tcx TCX_NEXT tap probes count traffic before Virtax redirects."
         ],
         [
-          "Inside each microVM, our static Rust GuestService seals five epochs",
-          "across Point capture, CoW fork entropy reseed, and wake."
+          "Inside each fork, our static Rust GuestService refreshes identity,",
+          "linking all five epochs back to the real root machine and Point."
         ],
         [
-          "Meanwhile HostService at 10.64.255.210 authenticates callers via WhoIs,",
-          "staying reachable even when external egress is completely locked."
+          "Meanwhile HostService at 10.64.255.210 authenticates via WhoIs,",
+          "serving Bearer-synced quota receipts even under zero egress."
         ]
       ]
     },
@@ -48,30 +48,30 @@
       "sentences": [
         [
           "Here is our live Amsterdam Virtax 0.1.19 cluster at 45.77.139.14,",
-          "running a nine-VM CoW tree with fork-8 frozen at zero RAM."
+          "streaming zero-synthetic smaps_rollup Pss and real tcx tap bytes."
         ],
         [
-          "Clicking Top-Up and Host Wakes re-arms TLS routing and wakes fork-8,",
-          "advancing its in-memory GuestService receipt to epoch five."
+          "Clicking Re-Arm Route and Wake re-binds Host routing and wakes fork-8,",
+          "advancing its GuestService receipt to epoch five in 1.37 seconds."
         ],
         [
-          "Triggering Enforce Hibernate first detaches Host Route to block TLS bots,",
-          "then freezes fork-8 back into the pool in 1.49 seconds."
+          "Clicking Detach Route and Hibernate removes the public route first,",
+          "then freezes fork-8 to zero worker RAM in 1.16 seconds."
         ]
       ]
     },
     {
       "id": 3,
-      "title": "Policy Composer & +0.8% eBPF Dataplane Overhead",
+      "title": "Policy Composer & n=20 eBPF Dataplane Overhead",
       "lead_ms": 380,
       "tail_ms": 740,
       "sentences": [
         [
-          "Five-run A/B benchmarks confirm 8.22 gigabits east-west throughput",
-          "and just 0.8 percent memory write overhead under active kprobes."
+          "Twenty-run A/B benchmarks measure 8.88 gigabits east-west TCP,",
+          "within 0.6 percent of baseline while counting 5.01 gigabytes in BPF."
         ],
         [
-          "Operators tune soft egress and hard hibernate budgets in real time,",
+          "Operators tune soft egress and hard freeze budgets in real time,",
           "exporting ready-to-run cluster.toml service blocks in one click."
         ]
       ]
@@ -83,12 +83,12 @@
       "tail_ms": 950,
       "sentences": [
         [
-          "Every claim is reproducible: bpftool confirms five JITed kernel probes,",
-          "and external HTTPS requests auto-wake hibernated VMs in 1.22 seconds."
+          "Every figure is reproducible: bpftool confirms five unique programs,",
+          "with zero byte drift against proc smaps_rollup across nine microVMs."
         ],
         [
-          "Nine automated Rust and TypeScript virtax-testing suites pass offline.",
-          "VirtaxPulse: true CoW metering and instant circuit-breaking for Virtax."
+          "Eighteen Rust and TypeScript tests pass offline with zero secrets.",
+          "VirtaxPulse: real CoW metering and circuit-breaking for Virtax."
         ]
       ]
     }

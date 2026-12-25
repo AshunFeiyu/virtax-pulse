@@ -139,6 +139,8 @@ pub struct JsonPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpochReceipt {
     pub machine_id: String,
+    #[serde(default)]
+    pub forked_from_machine_id: Option<String>,
     pub epoch_seq: u64,
     pub moment: String,
     pub parent_point_id: Option<String>,
@@ -151,6 +153,8 @@ pub struct EpochReceipt {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuestPulseStateSnapshot {
     pub machine_id: String,
+    #[serde(default)]
+    pub forked_from_machine_id: Option<String>,
     pub epoch_seq: u64,
     pub config_json: String,
     pub receipts: Vec<EpochReceipt>,
@@ -200,6 +204,51 @@ mod tests {
         assert_eq!(
             placed_dec.labels.get("virtax-pulse/parent-point").map(String::as_str),
             Some("pnt_a83c0e6d27f14b59c6e2")
+        );
+    }
+
+    #[test]
+    fn decodes_golden_raw_wire_bytes_matching_official_cluster_proto() {
+        // Hand-encoded `virtax.cluster.Placed` wire payload containing unknown fields
+        // (`shape = 2`, `made = 13`) matching `proto/virtax/cluster/cluster.proto`:
+        //   tag 1  (string)  id = "mch_live01"
+        //   tag 2  (message) shape = <opaque nested bytes> (must be skipped cleanly)
+        //   tag 7  (string)  on = "worker-0"
+        //   tag 8  (varint)  phase = 1
+        //   tag 10 (string)  name = "pulse-fork-1"
+        //   tag 11 (map)     labels["virtax-pulse/tenant"] = "alpha-lab"
+        //   tag 13 (message) made = <opaque timestamp bytes> (must be skipped cleanly)
+        let mut wire = Vec::new();
+        let push_bytes = |buf: &mut Vec<u8>, tag_num: u8, bytes: &[u8]| {
+            buf.push((tag_num << 3) | 2);
+            buf.push(bytes.len() as u8);
+            buf.extend_from_slice(bytes);
+        };
+        let push_str = |buf: &mut Vec<u8>, tag_num: u8, s: &str| {
+            push_bytes(buf, tag_num, s.as_bytes());
+        };
+        push_str(&mut wire, 1, "mch_live01");
+        push_bytes(&mut wire, 2, b"\x08\x01\x10\x80\x04");
+        push_str(&mut wire, 7, "worker-0");
+        wire.push((8 << 3) | 0);
+        wire.push(1);
+        push_str(&mut wire, 10, "pulse-fork-1");
+        let mut map_entry = Vec::new();
+        push_str(&mut map_entry, 1, "virtax-pulse/tenant");
+        push_str(&mut map_entry, 2, "alpha-lab");
+        wire.push((11 << 3) | 2);
+        wire.push(map_entry.len() as u8);
+        wire.extend_from_slice(&map_entry);
+        push_bytes(&mut wire, 13, b"\x08\xc0\x84\x3d");
+
+        let decoded = PlacedMachine::decode(wire.as_slice()).unwrap();
+        assert_eq!(decoded.id, "mch_live01");
+        assert_eq!(decoded.on.as_deref(), Some("worker-0"));
+        assert_eq!(decoded.phase, 1);
+        assert_eq!(decoded.name, "pulse-fork-1");
+        assert_eq!(
+            decoded.labels.get("virtax-pulse/tenant").map(String::as_str),
+            Some("alpha-lab")
         );
     }
 }

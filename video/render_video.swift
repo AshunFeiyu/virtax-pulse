@@ -325,14 +325,14 @@ func renderScene0(_ ctx: CGContext, elapsedMs: Double, globalMs: Double, logoImg
     drawText(ctx, "4.50 GiB", x: 772, y: 444, font: Fonts.monoMd, color: Palette.textSecondary, align: "right")
     fillRoundRect(ctx, CGRect(x: 110, y: 458, width: 662 * CGFloat(enter), height: 18), radius: 9, fill: Palette.rgba(148, 166, 188, 0.34))
 
-    let curGiB = 4.50 - (4.50 - 0.254) * compressP
-    let curRatio = 4.50 / max(0.254, curGiB)
+    let curGiB = 4.50 - (4.50 - 0.208) * compressP
+    let curRatio = 4.50 / max(0.208, curGiB)
     drawText(ctx, "TRUE HOST VIRTAX-VMM PSS (smaps_rollup + CoW DAG)", x: 110, y: 516, font: Fonts.monoSm, color: Palette.cyan)
     drawText(ctx, String(format: "%.2f GiB (%.1fx)", curGiB, curRatio), x: 772, y: 516, font: Fonts.monoMd, color: Palette.cyan, align: "right")
     let pssWidth = max(38.0, 662.0 * CGFloat(curGiB / 4.50))
     fillRoundRect(ctx, CGRect(x: 110, y: 530, width: pssWidth, height: 18), radius: 9, fill: Palette.cyan)
 
-    drawText(ctx, "Physical Conservation: Sum(Effective_i) == 260.5 MiB Host Pool Footprint", x: 110, y: 594, font: Fonts.monoSm, color: Palette.textSecondary)
+    drawText(ctx, "Physical Conservation: Sum(smaps_rollup Pss) == 213.1 MiB (0 B drift)", x: 110, y: 594, font: Fonts.monoSm, color: Palette.textSecondary)
 
     // 3 Precision Metric Gauges
     let gY: CGFloat = 656
@@ -345,20 +345,20 @@ func renderScene0(_ ctx: CGContext, elapsedMs: Double, globalMs: Double, logoImg
 
     drawText(ctx, "CoW PSS SAVINGS", x: 104, y: gY + 32, font: Fonts.monoSm, color: Palette.textMuted)
     drawText(ctx, String(format: "%.1fx", curRatio), x: 104, y: gY + 84, font: Fonts.monoLg, color: Palette.cyan)
-    drawText(ctx, "260.5 vs 4608 MiB", x: 104, y: gY + 112, font: Fonts.monoSm, color: Palette.textSecondary)
+    drawText(ctx, "213.1 vs 4608 MiB", x: 104, y: gY + 112, font: Fonts.monoSm, color: Palette.textSecondary)
 
-    drawText(ctx, "EBPF OVERHEAD", x: 349, y: gY + 32, font: Fonts.monoSm, color: Palette.textMuted)
-    drawText(ctx, "+0.8%", x: 349, y: gY + 84, font: Fonts.monoLg, color: Palette.textPrimary)
-    drawText(ctx, "169B JIT · 8.22 Gbps", x: 349, y: gY + 112, font: Fonts.monoSm, color: Palette.textSecondary)
+    drawText(ctx, "TCX DATAPLANE", x: 349, y: gY + 32, font: Fonts.monoSm, color: Palette.textMuted)
+    drawText(ctx, "-0.6%", x: 349, y: gY + 84, font: Fonts.monoLg, color: Palette.textPrimary)
+    drawText(ctx, "8.88 Gbps · n=20 A/B", x: 349, y: gY + 112, font: Fonts.monoSm, color: Palette.textSecondary)
 
     drawText(ctx, "QUOTA BREACH", x: 594, y: gY + 32, font: Fonts.monoSm, color: Palette.textMuted)
-    drawText(ctx, freezeActive ? "0 MiB" : "1.49s", x: 594, y: gY + 84, font: Fonts.monoLg, color: freezeActive ? Palette.crimson : Palette.textPrimary)
+    drawText(ctx, freezeActive ? "0 MiB" : "1.16s", x: 594, y: gY + 84, font: Fonts.monoLg, color: freezeActive ? Palette.crimson : Palette.textPrimary)
     drawText(ctx, freezeActive ? "FROZEN · Host --wakes" : "Native Hibernate", x: 594, y: gY + 112, font: Fonts.monoSm, color: freezeActive ? Palette.crimson : Palette.textSecondary)
 
     // Right Kinetic CoW Lineage Topology Bay
     let bay = CGRect(x: 848, y: 104, width: 988, height: 784)
     fillRoundRect(ctx, bay, radius: 18, fill: Palette.surface, stroke: Palette.hairline)
-    drawText(ctx, "LIVE COW POINT LINEAGE  ·  PNT_BB8EF4E59550FAAEF68F", x: 880, y: 144, font: Fonts.monoSm, color: Palette.textMuted)
+    drawText(ctx, "LIVE COW POINT LINEAGE  ·  PNT_995B1C7EBE8C9D28D0E6", x: 880, y: 144, font: Fonts.monoSm, color: Palette.textMuted)
     drawText(ctx, freezeActive ? "8 RUNNING · 1 HIBERNATED" : "9 RUNNING · CoW SHARED", x: 1804, y: 144, font: Fonts.monoSm, color: freezeActive ? Palette.crimson : Palette.cyan, align: "right")
 
     let rootRect = CGRect(x: 882, y: 428, width: 168, height: 120)
@@ -370,8 +370,8 @@ func renderScene0(_ ctx: CGContext, elapsedMs: Double, globalMs: Double, logoImg
     let pntRect = CGRect(x: 1124, y: 398, width: 196, height: 180)
     fillRoundRect(ctx, pntRect, radius: 14, fill: Palette.cyanSoft, stroke: Palette.cyan, lineWidth: 1.8)
     drawText(ctx, "CoW POINT", x: 1222, y: 438, font: Fonts.monoSm, color: Palette.cyan, align: "center")
-    drawText(ctx, "pnt_bb8ef4e5", x: 1222, y: 472, font: Fonts.monoMd, color: Palette.textPrimary, align: "center")
-    let splits = Int(8389.0 * min(1.0, elapsedMs / 8000.0))
+    drawText(ctx, "pnt_995b1c7e", x: 1222, y: 472, font: Fonts.monoMd, color: Palette.textPrimary, align: "center")
+    let splits = Int(5438.0 * min(1.0, elapsedMs / 8000.0))
     drawText(ctx, "mkwrite: \(splits)", x: 1222, y: 516, font: Fonts.monoSm, color: Palette.textSecondary, align: "center")
     drawText(ctx, "virtax_host.ko ABI-2", x: 1222, y: 544, font: Fonts.monoSm, color: Palette.cyan, align: "center")
 
@@ -448,9 +448,9 @@ func renderScene1(_ ctx: CGContext, elapsedMs: Double, globalMs: Double) {
 
     let kBoxes: [(String, String, String)] = [
         ("virtax_host.ko (ABI 2)", "virtax_memory_mkwrite / fault", "Exported Kernel Symbols"),
-        ("kprobe (169B JIT x86_64)", "tgid -> VmmCowFaultCounters", "8,389 CoW Splits · +0.8%"),
-        ("virtax-x* Tap Netdevs", "sched_cls TC_ACT_PIPE (478B)", "8.22 Gbps East-West TCP"),
-        ("pulse-agent (:9477)", "Joins smaps_rollup Pss + BPF", "Live Worker JSON / Prom"),
+        ("kprobe (425B JIT x86_64)", "group_leader->comm == virtax-vmm", "5,438 mkwrite · 66,968 faults"),
+        ("virtax-x* Tap Netdevs", "tcx TCX_NEXT (477B / 208B)", "8.88 Gbps · 5.01 GiB Counted"),
+        ("pulse-agent (127.0.0.1:9477)", "fdinfo + VIRTAX_TAPS + smaps", "Zero-Synthetic Live JSON"),
     ]
     for (idx, item) in kBoxes.enumerated() {
         let bx = CGFloat(114 + idx * 432)
@@ -472,14 +472,14 @@ func renderScene1(_ ctx: CGContext, elapsedMs: Double, globalMs: Double) {
     let b2 = CGRect(x: 84, y: 428, width: 1752, height: 210)
     fillRoundRect(ctx, b2, radius: 14, fill: Palette.surface, stroke: focusIdx == 1 ? Palette.cyan : Palette.hairline, lineWidth: focusIdx == 1 ? 1.8 : 1.2)
     drawText(ctx, "02 · IN-GUEST LIFECYCLE HOOKS (vx-pulse-guest · virtax.init.Guest Unix gRPC)", x: 114, y: 464, font: Fonts.monoSm, color: Palette.cyan)
-    drawText(ctx, "Verified in CoW RAM on mch_937ac5a1301627849a34", x: 1804, y: 464, font: Fonts.monoSm, color: Palette.textSecondary, align: "right")
+    drawText(ctx, "Verified fork lineage on mch_55a47647 (forked_from mch_19cc1ca4)", x: 1804, y: 464, font: Fonts.monoSm, color: Palette.textSecondary, align: "right")
 
     let epochs: [(String, String, String)] = [
-        ("EPOCH #1", "Configure", "entropy 5f213b8a"),
+        ("EPOCH #1", "Configure", "entropy 4c54eec7"),
         ("EPOCH #2", "before-capture", "sync() -> Point"),
-        ("EPOCH #3", "after-start-point", "urandom a2b9a75b"),
+        ("EPOCH #3", "after-start-point", "WhoIs -> mch_55a4"),
         ("EPOCH #4", "before-capture", "Hibernate 0 MiB"),
-        ("EPOCH #5", "after-wake", "slept 2,113 ms"),
+        ("EPOCH #5", "after-wake", "slept 4,899 ms"),
     ]
     let activeEp = focusIdx == 0 ? 2 : (focusIdx == 1 ? min(4, Int((elapsedMs - 13500.0) / 2100.0)) : 4)
     for (idx, ep) in epochs.enumerated() {
@@ -506,9 +506,9 @@ func renderScene1(_ ctx: CGContext, elapsedMs: Double, globalMs: Double) {
     drawText(ctx, "03 · ZERO-EGRESS TENANT AUTHENTICATION (vx-pulse-host @ 10.64.255.210 -> Hosted/WhoIs)", x: 114, y: 696, font: Fonts.monoSm, color: Palette.cyan)
 
     fillRoundRect(ctx, CGRect(x: 114, y: 726, width: 350, height: 128), radius: 10, fill: Palette.amberSoft, stroke: Palette.amber)
-    drawText(ctx, "pulse-fork-7 (10.64.0.18)", x: 136, y: 762, font: Fonts.monoMd, color: Palette.textPrimary)
+    drawText(ctx, "pulse-fork-7 (mch_e461bf07)", x: 136, y: 762, font: Fonts.monoMd, color: Palette.textPrimary)
     drawText(ctx, "Stage-1 Machine/SetEgress:", x: 136, y: 794, font: Fonts.monoSm, color: Palette.textSecondary)
-    drawText(ctx, "deny 0.0.0.0/0 (377.4 ms)", x: 136, y: 824, font: Fonts.mono, color: Palette.amber)
+    drawText(ctx, "deny 0.0.0.0/0 (637.7 ms)", x: 136, y: 824, font: Fonts.mono, color: Palette.amber)
 
     // Upper blocked external path -> 1.1.1.1
     let bx0: CGFloat = 464, shieldX: CGFloat = 880, extX: CGFloat = 1280
@@ -529,8 +529,8 @@ func renderScene1(_ ctx: CGContext, elapsedMs: Double, globalMs: Double) {
     drawPacketDot(ctx, center: CGPoint(x: bx0 + (extX - bx0) * at, y: 824), color: Palette.emerald, radius: 4.5)
     fillRoundRect(ctx, CGRect(x: extX, y: 726, width: 520, height: 128), radius: 10, fill: Palette.emeraldSoft, stroke: Palette.emerald)
     drawText(ctx, "ALLOWED: HostService 10.64.255.210", x: extX + 24, y: 762, font: Fonts.monoMd, color: Palette.emerald)
-    drawText(ctx, "/virtax.cluster.Hosted/WhoIs via worker.sock", x: extX + 24, y: 794, font: Fonts.mono, color: Palette.textPrimary)
-    drawText(ctx, "Verified latency: 2.30 ms  ·  Zero API keys in guest", x: extX + 24, y: 826, font: Fonts.monoSm, color: Palette.textSecondary)
+    drawText(ctx, "WhoIs + Bearer /v1/quotas/sync (401 guard)", x: extX + 24, y: 794, font: Fonts.mono, color: Palette.textPrimary)
+    drawText(ctx, "Median latency: 1.13 ms · THROTTLE_EGRESS", x: extX + 24, y: 826, font: Fonts.monoSm, color: Palette.textSecondary)
 }
 
 // MARK: - Scenes 2 & 3: Steady 1.00x Retina Live Browser Screencast Stage
@@ -578,19 +578,19 @@ func renderScene4(_ ctx: CGContext, elapsedMs: Double, globalMs: Double, logoImg
 
     let termLines: [(Double, String, CGColor)] = [
         (200, "$ uname -r && cat /sys/module/virtax_host/parameters/abi", Palette.cyan),
-        (700, "7.0.0-56-generic   (ABI = 2, /sys/kernel/btf/vmlinux 7.1 MB)", Palette.textPrimary),
-        (1500, "$ bpftool prog show | grep pulse_", Palette.cyan),
-        (2100, "141: kprobe     name pulse_virtax_mkwrite    jited 169B  memlock 4096B", Palette.emerald),
-        (2600, "142: kprobe     name pulse_virtax_fault      jited 169B  memlock 4096B", Palette.emerald),
-        (3100, "143: kprobe     name pulse_virtax_map_pages  jited 169B  memlock 4096B", Palette.emerald),
-        (3600, "144: sched_cls  name pulse_tap_tx            jited 478B  TC_ACT_PIPE", Palette.emerald),
-        (4100, "145: sched_cls  name pulse_tap_rx            jited 263B  TC_ACT_PIPE", Palette.emerald),
-        (5400, "$ curl -i https://wake-my2j83ux.45-77-139-14.sslip.io/", Palette.cyan),
-        (6500, "HTTP/2 200   (woke mch_937ac5a1301627849a34 in 1,223.1 ms)", Palette.emerald),
-        (7100, "virtax-pulse-ok", Palette.textPrimary),
-        (8300, "$ vx-pulse guest-status mch_937ac5a1301627849a34", Palette.cyan),
-        (9100, "epoch #5  moment=after-wake  hibernation_duration_ms=2113", Palette.textPrimary),
-        (9800, "branch_entropy=935a7a22f94d8120  cow_pss_total=260.5 MiB (17.7x)", Palette.cyan),
+        (700, "7.0.0-56-generic   (ABI = 2, /sys/kernel/btf/vmlinux)", Palette.textPrimary),
+        (1500, "$ bpftool prog show | grep pulse_  # COUNT: 5 unique", Palette.cyan),
+        (2100, "889: kprobe     name pulse_virtax_mkwrite    jited 425B", Palette.emerald),
+        (2600, "890: kprobe     name pulse_virtax_fault      jited 425B", Palette.emerald),
+        (3100, "891: kprobe     name pulse_virtax_map_pages  jited 425B", Palette.emerald),
+        (3600, "892: sched_cls  name pulse_tap_tx  jited 477B  TCX_NEXT", Palette.emerald),
+        (4100, "893: sched_cls  name pulse_tap_rx  jited 208B  TCX_NEXT", Palette.emerald),
+        (5400, "$ n=20 A/B tap_counters delta (256 MiB httpd+wget)", Palette.cyan),
+        (6500, "tx=121,232 pkts  5,376,716,472 B  (8.88 vs 8.94 Gbps)", Palette.emerald),
+        (7100, "128M write: 13.37 vs 12.60 ms (+6.1%, CI +4.5..+7.7%)", Palette.textPrimary),
+        (8300, "$ vx-pulse guest-status mch_55a476473e7eeca9548d", Palette.cyan),
+        (9100, "epoch #5  forked_from=mch_19cc1ca4  slept=4899 ms", Palette.textPrimary),
+        (9800, "smaps Pss=213.1 MiB (21.6x, 0 B drift)  pool=522M/80G", Palette.cyan),
     ]
 
     for (idx, item) in termLines.enumerated() {
@@ -614,13 +614,13 @@ func renderScene4(_ ctx: CGContext, elapsedMs: Double, globalMs: Double, logoImg
     drawText(ctx, "ZERO-SECRET OFFLINE AUDIT (npm test && cargo test --workspace)", x: 1006, y: 142, font: Fonts.monoSm, color: Palette.cyan)
 
     let checks: [(Double, String, String)] = [
-        (1000, "PASS  @virtax-pulse/sdk :: CoW Point & Disk physical conservation", "virtax/testing gRPC"),
-        (2200, "PASS  @virtax-pulse/sdk :: 8-way fork storm 17.7x overbill audit", "52 ms"),
-        (3400, "PASS  @virtax-pulse/sdk :: 3-stage SetEgress -> Route -> Hibernate", "159 ms"),
-        (4600, "PASS  pulse-ebpf-common :: Virtax CIDR & HostService classifier", "cargo test"),
-        (5800, "PASS  pulse-protocol    :: Wire-exact Hosted/WhoIs & init.Guest", "0 protoc dep"),
-        (7000, "PASS  pulse-guest-svc   :: 5-epoch CoW RAM & urandom reseed", "Unix gRPC"),
-        (8200, "PASS  pulse-host-svc    :: Zero-egress 10.64.255.210 WhoIs auth", "9/9 TOTAL PASS"),
+        (1000, "PASS  @virtax-pulse/sdk :: Multi-level DAG & 0 B smaps_rollup Pss", "7 TS tests"),
+        (2200, "PASS  @virtax-pulse/sdk :: Cumulative Host/Route detach + restart", "virtax/testing"),
+        (3400, "PASS  @virtax-pulse/sdk :: Real Unix-socket HTTP/2 gRPC Guest svc", "node:http2"),
+        (4600, "PASS  pulse-ebpf-common :: ABI struct parity (72B / 24B) + CIDR", "11 Rust tests"),
+        (5800, "PASS  pulse-protocol    :: Golden raw-wire PlacedMachine skip tags", "0 protoc dep"),
+        (7000, "PASS  pulse-guest-svc   :: 5-epoch fork-aware WhoIs identity sync", "async tokio"),
+        (8200, "PASS  pulse-host-svc    :: Bearer 401 guard + WhoIs /v1/quota", "18/18 PASS"),
     ]
 
     for (idx, chk) in checks.enumerated() {
@@ -897,7 +897,7 @@ func muxPassthrough(videoURL: URL, audioURL: URL, finalURL: URL) throws {
 
 // MARK: - Main Entrypoint
 
-let root = "/Users/zhangyushun/.gemini/antigravity/scratch/ai-whitehat-hunter/track9-virtax-hackathon"
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
 let timelinePath = "\(root)/video/build/audio/timeline.json"
 let framesDir = "\(root)/video/build/frames"
 let manifestPath = "\(framesDir)/manifest.json"
@@ -915,8 +915,8 @@ let manifest = try JSONDecoder().decode(CaptureManifestDoc.self, from: Data(cont
 print("[1/4] Mixing neural voiceover + -25dB Sci-Fi ambient bed...")
 try buildMixedAudio(timeline: timeline, outM4aURL: mixedAudioURL)
 
-print("[2/4] Rendering 1920x1080 @ 30fps Web/GitHub Master (1.72 Mbps, <35 MB)...")
-try renderSilentVideo(outURL: silent1080URL, width: 1920, height: 1080, bitrate: 1_720_000, fps: 30, timeline: timeline, manifest: manifest, framesDir: framesDir, logoPath: logoPath)
+print("[2/4] Rendering 1920x1080 @ 30fps Web/GitHub Master (1.18 Mbps, <22 MB)...")
+try renderSilentVideo(outURL: silent1080URL, width: 1920, height: 1080, bitrate: 1_180_000, fps: 30, timeline: timeline, manifest: manifest, framesDir: framesDir, logoPath: logoPath)
 try muxPassthrough(videoURL: silent1080URL, audioURL: mixedAudioURL, finalURL: final1080URL)
 
 print("[3/4] Rendering 2560x1440 @ 30fps YouTube VP9 Master (9.50 Mbps)...")
