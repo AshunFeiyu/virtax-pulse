@@ -15,9 +15,9 @@
 `https://github.com/AshunFeiyu/virtax-pulse`
 
 ### Video URL (under the `3:00` limit)
-- Direct Fast-Streaming `1080p` MP4 (live now, HTTP `206` Range): `http://45.77.139.14:8088/demo.mp4`
+- Primary YouTube (`Unlisted`, `2560x1440` VP9): `https://www.youtube.com/watch?v=8XMZbSnPJ1g`
+- Direct Fast-Streaming `1080p` MP4 Mirror (HTTP `206` Range): `http://45.77.139.14:8088/demo.mp4`
 - GitHub Repository Mirror: `https://github.com/AshunFeiyu/virtax-pulse/blob/main/apps/pulse-console/public/demo.mp4`
-- Optional YouTube VP9 Upload: upload local gitignored `demo-youtube-1440p.mp4` (`2560x1440 @ 30fps`) as Public or Unlisted and paste the resulting watch URL into the portal if preferred.
 
 ### Live Demo URL
 `http://45.77.139.14:8088/` (Judge Action PIN for toggling `pulse-fork-8`: `virtax-0119`)
@@ -74,7 +74,7 @@ Chapters:
 - [x] Pass `18` automated tests (`7` TypeScript + `11` Rust) offline with zero secrets and clean-clone check
 - [x] Strip internal docs (`TASK_BRIEF.md`, `ARCHITECTURE_AND_9DAY_PLAN.md`) and personal paths from tracked files
 - [ ] Register team email at `https://virtax.dev/hackathon/#register`
-- [ ] Star `https://github.com/boxd-sh/virtax` from your GitHub account
+- [x] Star `https://github.com/boxd-sh/virtax` from your GitHub account (`AshunFeiyu`, verified `HTTP 204`)
 - [ ] Join `#virtax-hackathon` on the boxd Discord (`https://discord.gg/ka46ermEUB`)
-- [ ] (Optional) Upload `demo-youtube-1440p.mp4` to YouTube for VP9 playback and submit form at `https://virtax.dev/hackathon/submit/`
+- [x] Upload `demo-youtube-1440p.mp4` to YouTube (`Unlisted`): `https://www.youtube.com/watch?v=8XMZbSnPJ1g`
 - [ ] Keep Vultr Amsterdam `45.77.139.14` online throughout judging (`2027-01-03` onward)
