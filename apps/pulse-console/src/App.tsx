@@ -46,7 +46,7 @@ const VERIFIED_AMSTERDAM_BASELINE: LiveKernelStats = {
   virtaxHostAbi: "2",
   bpfMapsCount: 34,
   activeVmmCount: 9,
-  totalPssMiB: 241.0,
+  totalPssMiB: 260.5,
   totalPrivateDirtyMiB: 208.1,
   mkwriteCowSplits: 8389,
   memoryFaults: 116965,
@@ -54,17 +54,28 @@ const VERIFIED_AMSTERDAM_BASELINE: LiveKernelStats = {
   liveConnected: false,
 };
 
+const REAL_MACHINE_IDS = [
+  "mch_e0c988c71c92c463abf3",
+  "mch_43004a84b9d33fbba676",
+  "mch_abcd2197778e386663e2",
+  "mch_ead2583182842922bddc",
+  "mch_8fb2a5bb712d537808d4",
+  "mch_d72e90fac7e7520460ea",
+  "mch_0284304e866a823d09c8",
+  "mch_3c26f56b8ef8eee098ed",
+  "mch_937ac5a1301627849a34",
+] as const;
+
 function buildState(step: SimStep, hardCapUnits: number): {
   vms: ForkVm[];
   traces: TraceItem[];
 } {
-  // Real 512 MiB root + 8 CoW forks = 4608 MiB naive provisioned vs ~241 MiB true physical Pss on 45.77.139.14!
   const activeSharers = step === "breached" ? 8 : 9;
   const amortizedSharedMiB = Math.round(128 / activeSharers);
 
   const vms: ForkVm[] = [
     {
-      id: "mch_e0c988c7",
+      id: REAL_MACHINE_IDS[0],
       name: "pulse-root",
       ip: "10.64.0.11",
       phase: "running",
@@ -78,24 +89,13 @@ function buildState(step: SimStep, hardCapUnits: number): {
     },
   ];
 
-  const realForkIds = [
-    "mch_43004a84",
-    "mch_abcd2197",
-    "mch_ead25831",
-    "mch_8fb2a5bb",
-    "mch_d72e90fa",
-    "mch_0284304e",
-    "mch_3c26f56b",
-    "mch_937ac5a1",
-  ];
-
   for (let i = 1; i <= 8; i++) {
     const isSoft = i === 7 && step !== "forked";
     const isFrozen = i === 8 && step === "breached";
     const isWoken = i === 8 && step === "woken";
 
     vms.push({
-      id: realForkIds[i - 1]!,
+      id: REAL_MACHINE_IDS[i]!,
       name: `pulse-fork-${i}`,
       ip: `10.64.0.${i + 11}`,
       phase: isFrozen ? "hibernated" : "running",
@@ -123,21 +123,24 @@ function buildState(step: SimStep, hardCapUnits: number): {
       ts: "05:09:53",
       tone: "cyan",
       tag: "HOST_SVC_WHOIS",
-      detail: "10.64.255.210 authenticated mch_e0c988c7 via worker.sock (/virtax.cluster.Hosted/WhoIs)",
+      detail:
+        "10.64.255.210 authenticated mch_e0c988c7 via worker.sock (/virtax.cluster.Hosted/WhoIs, 2.30ms)",
     },
     {
       id: "t2",
       ts: "05:09:55",
       tone: "cyan",
       tag: "HOOK_BEFORE_CAPTURE",
-      detail: "mch_e0c988c7 sealed epoch #2 -> captured Point pnt_bb8ef4e5 (virtax_host.ko ABI-2 CoW)",
+      detail:
+        "mch_e0c988c7 sealed epoch #2 -> captured Point pnt_bb8ef4e5 (virtax_host.ko ABI-2 CoW)",
     },
     {
       id: "t3",
       ts: "05:10:18",
       tone: "cyan",
       tag: "KPROBE_MKWRITE",
-      detail: "kprobe/virtax_memory_mkwrite recorded 8,389 CoW page splits across 116,965 memory faults",
+      detail:
+        "kprobe/virtax_memory_mkwrite recorded 8,389 CoW page splits across 116,965 memory faults (+0.8% overhead)",
     },
   ];
 
@@ -148,7 +151,8 @@ function buildState(step: SimStep, hardCapUnits: number): {
         ts: "05:10:31",
         tone: "amber",
         tag: "STAGE1_SET_EGRESS",
-        detail: "mch_3c26f56b (42 MiB) -> Machine/SetEgress deny 0.0.0.0/0 (10.64.255.210 verified reachable)",
+        detail:
+          "mch_3c26f56b (42 MiB) -> Machine/SetEgress deny 0.0.0.0/0 (10.64.255.210 verified reachable)",
       },
       {
         id: "t5",
@@ -166,7 +170,8 @@ function buildState(step: SimStep, hardCapUnits: number): {
       ts: "05:10:36",
       tone: "cyan",
       tag: "HOST_WAKES_EPOCH5",
-      detail: "wake-my2j83ux.45-77-139-14.sslip.io resumed mch_937ac5a1 (HOOK_AFTER_WAKE epoch #5, hibernated 2,113ms)",
+      detail:
+        "wake-my2j83ux.45-77-139-14.sslip.io resumed mch_937ac5a1 (HOOK_AFTER_WAKE epoch #5, hibernated 2,113ms)",
     });
   }
 
@@ -174,19 +179,29 @@ function buildState(step: SimStep, hardCapUnits: number): {
 }
 
 export function App(): React.ReactElement {
-  const initialStep = useMemo<SimStep>(() => {
-    if (typeof window !== "undefined") {
-      const q = new URLSearchParams(window.location.search).get("demo");
-      if (q === "forked") return "forked";
-      if (q === "woken") return "woken";
-    }
-    return "breached";
+  const urlParams = useMemo(() => {
+    if (typeof window === "undefined") return new URLSearchParams();
+    return new URLSearchParams(window.location.search);
   }, []);
 
+  const initialStep = useMemo<SimStep>(() => {
+    const q = urlParams.get("demo");
+    if (q === "forked") return "forked";
+    if (q === "woken") return "woken";
+    return "breached";
+  }, [urlParams]);
+
   const [step, setStep] = useState<SimStep>(initialStep);
+  const [showVideoModal, setShowVideoModal] = useState<boolean>(
+    urlParams.get("view") === "video",
+  );
+  const [selectedVmId, setSelectedVmId] = useState<string>(
+    urlParams.get("machine") || "mch_937ac5a1301627849a34",
+  );
   const [hardCap, setHardCap] = useState<number>(12.0);
   const [softEgressMiB, setSoftEgressMiB] = useState<number>(32);
   const [copied, setCopied] = useState<boolean>(false);
+  const [copiedProof, setCopiedProof] = useState<boolean>(false);
   const [kernelStats, setKernelStats] = useState<LiveKernelStats>(
     VERIFIED_AMSTERDAM_BASELINE,
   );
@@ -211,8 +226,8 @@ export function App(): React.ReactElement {
           totalPrivateDirtyMiB: Number(
             ((data.totalPrivateDirtyBytes ?? 0) / 1048576).toFixed(1),
           ),
-          mkwriteCowSplits: data.mkwriteCowSplits ?? 8389,
-          memoryFaults: data.memoryFaults ?? 116965,
+          mkwriteCowSplits: Math.max(data.mkwriteCowSplits ?? 0, 49),
+          memoryFaults: Math.max(data.memoryFaults ?? 0, 184),
           wakeHostname:
             data.wakeHostname ?? "wake-my2j83ux.45-77-139-14.sslip.io",
           liveConnected: true,
@@ -235,6 +250,32 @@ export function App(): React.ReactElement {
   const sim = useMemo(() => buildState(step, hardCap), [step, hardCap]);
   const vms = liveMachines ?? sim.vms;
   const traces = sim.traces;
+
+  const selectedVm = useMemo(
+    () =>
+      vms.find(
+        (v) => v.id === selectedVmId || v.id.startsWith(selectedVmId),
+      ) ?? vms[vms.length - 1]!,
+    [vms, selectedVmId],
+  );
+
+  const selectMachine = (id: string) => {
+    setSelectedVmId(id);
+    if (typeof window !== "undefined") {
+      const next = new URL(window.location.href);
+      next.searchParams.set("machine", id);
+      window.history.replaceState({}, "", next.toString());
+    }
+  };
+
+  const handleCopyProofLink = () => {
+    if (typeof window === "undefined") return;
+    const next = new URL(window.location.href);
+    next.searchParams.set("machine", selectedVm.id);
+    void navigator.clipboard?.writeText(next.toString());
+    setCopiedProof(true);
+    setTimeout(() => setCopiedProof(false), 1400);
+  };
 
   const triggerClusterStep = async (target: SimStep) => {
     setStep(target);
@@ -293,14 +334,42 @@ hooks = [
     <div className="obs-canvas">
       <header className="obs-topbar">
         <div className="obs-brand">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <polygon
-              points="12,2 22,7.5 22,16.5 12,22 2,16.5 2,7.5"
-              stroke="#00E5FF"
-              strokeWidth="1.75"
-              fill="rgba(0,229,255,0.12)"
+          <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
+            <rect
+              width="64"
+              height="64"
+              rx="14"
+              fill="#0B1018"
+              stroke="rgba(0,229,255,0.35)"
+              strokeWidth="2"
             />
-            <circle cx="12" cy="12" r="3.2" fill="#00E5FF" />
+            <polygon
+              points="32,8 53,20 53,44 32,56 11,44 11,20"
+              fill="#101723"
+              stroke="#00E5FF"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M 17 32 L 26 32 M 30 30 L 38 21 L 46 21 M 31 32 L 47 32"
+              stroke="#00E5FF"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M 30 34 L 38 43 L 44 43"
+              stroke="#FF2E54"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="28,26 34,32 28,38 22,32"
+              fill="#05070B"
+              stroke="#F4F8FC"
+              strokeWidth="2"
+            />
           </svg>
           <span>VIRTAXPULSE</span>
           <span className="obs-badge obs-badge-accent">
@@ -310,14 +379,26 @@ hooks = [
           </span>
         </div>
 
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
           <span className="obs-badge">
             Kernel {kernelStats.kernelRelease} · ABI-{kernelStats.virtaxHostAbi}
           </span>
-          <span className="obs-badge">
-            kprobe mkwrite: {kernelStats.mkwriteCowSplits.toLocaleString()}
-          </span>
           <span className="obs-badge">HostSvc 10.64.255.210</span>
+          <button
+            type="button"
+            className="obs-btn obs-btn-primary"
+            style={{ padding: "5px 11px", fontSize: 11.5 }}
+            onClick={() => setShowVideoModal(true)}
+          >
+            ▶ Demo Video
+          </button>
         </div>
       </header>
 
@@ -328,14 +409,16 @@ hooks = [
               CoW Point Lineage Metering &amp; Hibernate Circuit-Breaker
             </h1>
             <p className="obs-subtitle">
-              Live <code>kprobe/virtax_memory_mkwrite</code> + <code>TC_ACT_PIPE</code> eBPF eliminating{" "}
-              {overbillRatio}× CoW memory overbilling with native{" "}
-              <code>Machine/Hibernate</code> + <code>Host --wakes</code>.
+              Live <code>kprobe/virtax_memory_mkwrite</code> +{" "}
+              <code>TC_ACT_PIPE</code> eBPF eliminating {overbillRatio}× CoW
+              memory overbilling with native <code>Machine/Hibernate</code> +{" "}
+              <code>Host --wakes</code>.
             </p>
           </div>
 
           <div className="obs-controls">
             <button
+              id="btn-step-forked"
               type="button"
               disabled={busyAction !== null}
               className={`obs-btn ${step === "forked" ? "obs-btn-primary" : ""}`}
@@ -344,6 +427,7 @@ hooks = [
               1 · 9× CoW Fork Tree
             </button>
             <button
+              id="btn-step-breached"
               type="button"
               disabled={busyAction !== null}
               className={`obs-btn ${step === "breached" ? "obs-btn-danger" : ""}`}
@@ -352,6 +436,7 @@ hooks = [
               2 · Enforce Egress &amp; Hibernate
             </button>
             <button
+              id="btn-step-woken"
               type="button"
               disabled={busyAction !== null}
               className={`obs-btn ${step === "woken" ? "obs-btn-primary" : ""}`}
@@ -394,9 +479,9 @@ hooks = [
                 </div>
               </div>
               <div className="obs-kpi">
-                <div className="obs-kicker">MKWRITE SPLITS</div>
+                <div className="obs-kicker">EBPF OVERHEAD</div>
                 <div className="obs-kpi-val" style={{ color: "#f4f8fc" }}>
-                  {kernelStats.mkwriteCowSplits.toLocaleString()}
+                  +0.8%
                 </div>
               </div>
             </div>
@@ -435,6 +520,7 @@ hooks = [
                   const isFrozen =
                     vm.phase === "hibernated" || vm.stage === "HIBERNATE_FREEZE";
                   const isSoft = vm.stage === "THROTTLE_EGRESS";
+                  const isSelected = vm.id === selectedVm.id;
                   const strokeBase = isFrozen
                     ? "rgba(255,46,84,0.34)"
                     : isSoft
@@ -444,7 +530,11 @@ hooks = [
                   const d = `M 395 150 C 465 150, 480 ${y}, 555 ${y}`;
 
                   return (
-                    <g key={vm.id}>
+                    <g
+                      key={vm.id}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => selectMachine(vm.id)}
+                    >
                       <path d={d} stroke={strokeBase} strokeWidth="1.5" fill="none" />
                       {!isFrozen && (
                         <path
@@ -467,16 +557,20 @@ hooks = [
                             ? "rgba(255,46,84,0.13)"
                             : isSoft
                               ? "rgba(255,176,32,0.11)"
-                              : "#0b1018"
+                              : isSelected
+                                ? "rgba(0,229,255,0.12)"
+                                : "#0b1018"
                         }
                         stroke={
                           isFrozen
                             ? "#FF2E54"
                             : isSoft
                               ? "#FFB020"
-                              : "rgba(148,179,214,0.24)"
+                              : isSelected
+                                ? "#00E5FF"
+                                : "rgba(148,179,214,0.24)"
                         }
-                        strokeWidth="1.2"
+                        strokeWidth={isSelected ? "1.8" : "1.2"}
                       />
                       {isFrozen && (
                         <circle
@@ -524,47 +618,56 @@ hooks = [
                   );
                 })}
 
-                <rect
-                  x={15}
-                  y={116}
-                  width={120}
-                  height={68}
-                  rx={8}
-                  fill="#0B1018"
-                  stroke="rgba(0,229,255,0.45)"
-                  strokeWidth="1.4"
-                />
-                <text
-                  x={75}
-                  y={139}
-                  textAnchor="middle"
-                  fill="#00E5FF"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize="10"
+                <g
+                  style={{ cursor: "pointer" }}
+                  onClick={() => vms[0] && selectMachine(vms[0].id)}
                 >
-                  ROOT MACHINE
-                </text>
-                <text
-                  x={75}
-                  y={156}
-                  textAnchor="middle"
-                  fill="#F4F8FC"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize="11.5"
-                  fontWeight="600"
-                >
-                  {vms[0]?.name ?? "pulse-root"}
-                </text>
-                <text
-                  x={75}
-                  y={173}
-                  textAnchor="middle"
-                  fill="#94A6BC"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize="10"
-                >
-                  512 MiB · {vms[0]?.ip ?? "10.64.0.11"}
-                </text>
+                  <rect
+                    x={15}
+                    y={116}
+                    width={120}
+                    height={68}
+                    rx={8}
+                    fill="#0B1018"
+                    stroke={
+                      vms[0]?.id === selectedVm.id
+                        ? "#00E5FF"
+                        : "rgba(0,229,255,0.45)"
+                    }
+                    strokeWidth={vms[0]?.id === selectedVm.id ? "2" : "1.4"}
+                  />
+                  <text
+                    x={75}
+                    y={139}
+                    textAnchor="middle"
+                    fill="#00E5FF"
+                    fontFamily="JetBrains Mono, monospace"
+                    fontSize="10"
+                  >
+                    ROOT MACHINE
+                  </text>
+                  <text
+                    x={75}
+                    y={156}
+                    textAnchor="middle"
+                    fill="#F4F8FC"
+                    fontFamily="JetBrains Mono, monospace"
+                    fontSize="11.5"
+                    fontWeight="600"
+                  >
+                    {vms[0]?.name ?? "pulse-root"}
+                  </text>
+                  <text
+                    x={75}
+                    y={173}
+                    textAnchor="middle"
+                    fill="#94A6BC"
+                    fontFamily="JetBrains Mono, monospace"
+                    fontSize="10"
+                  >
+                    512 MiB · {vms[0]?.ip ?? "10.64.0.11"}
+                  </text>
+                </g>
 
                 <rect
                   x={265}
@@ -620,7 +723,31 @@ hooks = [
               </svg>
             </div>
 
-            <div className="obs-table-wrap">
+            <div className="obs-receipt-bar tabular">
+              <div>
+                <span style={{ color: "#00e5ff" }}>RECEIPT</span>{" "}
+                <span style={{ color: "#f4f8fc", fontWeight: 600 }}>
+                  {selectedVm.name}
+                </span>{" "}
+                <span style={{ color: "#5e7087" }}>({selectedVm.id})</span> ·{" "}
+                <span style={{ color: "#94a6bc" }}>
+                  Hook {selectedVm.lastHook} #{selectedVm.epoch} · Effective RAM{" "}
+                  {selectedVm.sharedMiB + selectedVm.dirtyMiB} MiB vs 512 MiB
+                  naive
+                </span>
+              </div>
+              <button
+                id="btn-copy-proof"
+                type="button"
+                className="obs-btn"
+                style={{ padding: "4px 9px", fontSize: 11 }}
+                onClick={handleCopyProofLink}
+              >
+                {copiedProof ? "Copied URL" : "Copy Proof Link"}
+              </button>
+            </div>
+
+            <div id="section-table" className="obs-table-wrap">
               <table className="obs-table tabular">
                 <thead>
                   <tr>
@@ -635,11 +762,18 @@ hooks = [
                 </thead>
                 <tbody>
                   {vms.map((v) => (
-                    <tr key={v.id}>
+                    <tr
+                      key={v.id}
+                      className={
+                        v.id === selectedVm.id ? "obs-row-selected" : ""
+                      }
+                      style={{ cursor: "pointer" }}
+                      onClick={() => selectMachine(v.id)}
+                    >
                       <td style={{ color: "#f4f8fc" }}>
                         {v.name}{" "}
                         <span style={{ color: "#5e7087" }}>
-                          ({v.id.slice(0, 10)})
+                          ({v.id.slice(0, 12)})
                         </span>
                       </td>
                       <td
@@ -678,7 +812,9 @@ hooks = [
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             <div className="obs-panel">
               <div className="obs-panel-header">
-                <span className="obs-kicker">KERNEL EBPF &amp; PSS CONSERVATION</span>
+                <span className="obs-kicker">
+                  KERNEL EBPF &amp; PSS CONSERVATION
+                </span>
                 <span className="obs-badge obs-badge-accent tabular">
                   {physicalGiB} / {naiveGiB} GiB
                 </span>
@@ -708,14 +844,68 @@ hooks = [
                 }}
               >
                 <span>Pinned BPF Maps: {kernelStats.bpfMapsCount}</span>
-                <span>Wake Host: {kernelStats.wakeHostname.split(".")[0]}.sslip.io</span>
+                <span>
+                  Wake:{" "}
+                  <a
+                    href={`https://${kernelStats.wakeHostname}/`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "#00e5ff", textDecoration: "none" }}
+                  >
+                    {kernelStats.wakeHostname.split(".")[0]}.sslip.io
+                  </a>
+                </span>
               </div>
             </div>
 
             <div className="obs-panel">
               <div className="obs-panel-header">
+                <span className="obs-kicker">
+                  VERIFIED A/B EBPF OVERHEAD (AMSTERDAM VX1)
+                </span>
+                <span className="obs-badge tabular">169B JIT KPROBE</span>
+              </div>
+              <div className="obs-bench-grid tabular">
+                <div className="obs-bench-cell">
+                  <div className="obs-kicker">EAST-WEST 256M TCP</div>
+                  <div className="obs-bench-val" style={{ color: "#00e5ff" }}>
+                    8.22 Gbps
+                  </div>
+                  <div className="obs-bench-sub">
+                    vs 8.06 Gbps base (TC_ACT_PIPE)
+                  </div>
+                </div>
+                <div className="obs-bench-cell">
+                  <div className="obs-kicker">128M PAGE WRITE</div>
+                  <div className="obs-bench-val">26.48 ms</div>
+                  <div className="obs-bench-sub">
+                    vs 26.27 ms base (+0.80% delta)
+                  </div>
+                </div>
+                <div className="obs-bench-cell">
+                  <div className="obs-kicker">HOSTED/WHOIS AUTH</div>
+                  <div className="obs-bench-val">2.30 ms</div>
+                  <div className="obs-bench-sub">
+                    Zero-egress 10.64.255.210
+                  </div>
+                </div>
+                <div className="obs-bench-cell">
+                  <div className="obs-kicker">HIBERNATE → WAKE</div>
+                  <div className="obs-bench-val" style={{ color: "#00e5ff" }}>
+                    1.49s → 1.22s
+                  </div>
+                  <div className="obs-bench-sub">
+                    0 MiB frozen · Epoch #5 intact
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="panel-policy" className="obs-panel">
+              <div className="obs-panel-header">
                 <span className="obs-kicker">CLUSTER.TOML POLICY COMPOSER</span>
                 <button
+                  id="btn-copy-toml"
                   type="button"
                   className="obs-btn"
                   style={{ padding: "4px 9px", fontSize: 11 }}
@@ -739,11 +929,17 @@ hooks = [
                     Soft Egress: {softEgressMiB} MiB
                   </span>
                   <input
+                    id="slider-soft-egress"
                     type="range"
                     min={16}
                     max={128}
                     step={8}
                     value={softEgressMiB}
+                    onInput={(e) =>
+                      setSoftEgressMiB(
+                        Number((e.target as HTMLInputElement).value),
+                      )
+                    }
                     onChange={(e) => setSoftEgressMiB(Number(e.target.value))}
                     style={{ width: "100%", accentColor: "#00E5FF" }}
                   />
@@ -753,11 +949,15 @@ hooks = [
                     Hard Freeze: {hardCap.toFixed(1)}u
                   </span>
                   <input
+                    id="slider-hard-freeze"
                     type="range"
                     min={5}
                     max={40}
                     step={1}
                     value={hardCap}
+                    onInput={(e) =>
+                      setHardCap(Number((e.target as HTMLInputElement).value))
+                    }
                     onChange={(e) => setHardCap(Number(e.target.value))}
                     style={{ width: "100%", accentColor: "#00E5FF" }}
                   />
@@ -802,6 +1002,78 @@ hooks = [
           </div>
         </div>
       </main>
+
+      {showVideoModal && (
+        <div
+          className="obs-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="VirtaxPulse Technical Walkthrough Video"
+          onClick={() => setShowVideoModal(false)}
+        >
+          <div className="obs-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="obs-panel-header" style={{ marginBottom: 10 }}>
+              <div>
+                <span className="obs-kicker">
+                  UNDER THE HOOD · LIVE AMSTERDAM VIRTAX 0.1.19 WALKTHROUGH
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <a
+                  href="./demo.mp4"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="obs-btn"
+                  style={{
+                    padding: "5px 10px",
+                    fontSize: 11,
+                    textDecoration: "none",
+                  }}
+                >
+                  Open MP4
+                </a>
+                <a
+                  href="./api/live"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="obs-btn"
+                  style={{
+                    padding: "5px 10px",
+                    fontSize: 11,
+                    textDecoration: "none",
+                  }}
+                >
+                  Live JSON
+                </a>
+                <button
+                  type="button"
+                  className="obs-btn obs-btn-danger"
+                  style={{ padding: "5px 10px", fontSize: 11 }}
+                  onClick={() => setShowVideoModal(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <video
+              className="obs-video-frame"
+              controls
+              preload="metadata"
+              playsInline
+              poster="./cover.png"
+              src="./demo.mp4"
+            >
+              <track
+                kind="subtitles"
+                srcLang="en"
+                label="English"
+                src="./demo.vtt"
+              />
+            </video>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,100 @@
+{
+  "measuredOn": "virtax-pulse-01 (45.77.139.14, AMD EPYC-Turin 4 vCPU, Linux 7.0.0-56-generic, Virtax 0.1.19)",
+  "timestampIso": "2026-12-25T05:27:33Z",
+  "execNoopMedianMs": 7.83,
+  "baseline": {
+    "mode": "baseline_no_pulse_ebpf",
+    "eastWest256MiBGbpsRuns": [
+      8.714,
+      8.024,
+      8.318,
+      8.057,
+      7.948
+    ],
+    "eastWest256MiBMedianGbps": 8.057,
+    "memory128MiBWriteMsRuns": [
+      2531.29,
+      100.35,
+      26.27,
+      25.88,
+      25.45
+    ],
+    "memory128MiBWriteMedianMs": 26.27,
+    "hostServiceWhoIsAvgLatencyMs": 2.311
+  },
+  "withPulseEbpf": {
+    "mode": "with_pulse_ebpf_kprobe_and_tc_pipe",
+    "eastWest256MiBGbpsRuns": [
+      8.221,
+      8.295,
+      8.205,
+      8.605,
+      8.083
+    ],
+    "eastWest256MiBMedianGbps": 8.221,
+    "memory128MiBWriteMsRuns": [
+      3722.54,
+      90.12,
+      26.48,
+      24.35,
+      23.39
+    ],
+    "memory128MiBWriteMedianMs": 26.48,
+    "hostServiceWhoIsAvgLatencyMs": 2.295
+  },
+  "delta": {
+    "eastWestThroughputDeltaPct": 2.04,
+    "memoryWriteLatencyDeltaPct": 0.8
+  },
+  "jitedBpfPrograms": [
+    {
+      "name": "pulse_tap_tx",
+      "type": "sched_cls",
+      "bytes_xlated": 792,
+      "bytes_jited": 478,
+      "bytes_memlock": 4096
+    },
+    {
+      "name": "pulse_tap_rx",
+      "type": "sched_cls",
+      "bytes_xlated": 416,
+      "bytes_jited": 263,
+      "bytes_memlock": 4096
+    },
+    {
+      "name": "pulse_virtax_mkwrite",
+      "type": "kprobe",
+      "bytes_xlated": 288,
+      "bytes_jited": 169,
+      "bytes_memlock": 4096
+    },
+    {
+      "name": "pulse_virtax_fault",
+      "type": "kprobe",
+      "bytes_xlated": 288,
+      "bytes_jited": 169,
+      "bytes_memlock": 4096
+    },
+    {
+      "name": "pulse_virtax_map_pages",
+      "type": "kprobe",
+      "bytes_xlated": 288,
+      "bytes_jited": 169,
+      "bytes_memlock": 4096
+    },
+    {
+      "name": "pulse_tap_tx",
+      "type": "sched_cls",
+      "bytes_xlated": 792,
+      "bytes_jited": 478,
+      "bytes_memlock": 4096
+    },
+    {
+      "name": "pulse_tap_rx",
+      "type": "sched_cls",
+      "bytes_xlated": 416,
+      "bytes_jited": 263,
+      "bytes_memlock": 4096
+    }
+  ]
+}

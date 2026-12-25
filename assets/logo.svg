@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <radialGradient id="voidGlow" cx="256" cy="240" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.16"/>
+      <stop offset="62%" stop-color="#0B1320" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#05070B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hexBody" x1="112" y1="88" x2="400" y2="424" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141E2E"/>
+      <stop offset="52%" stop-color="#0B1018"/>
+      <stop offset="100%" stop-color="#070A10"/>
+    </linearGradient>
+    <linearGradient id="cyanRim" x1="120" y1="84" x2="392" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D6F8FF"/>
+      <stop offset="28%" stop-color="#00E5FF"/>
+      <stop offset="100%" stop-color="#007A99" stop-opacity="0.45"/>
+    </linearGradient>
+    <filter id="cyanBloom" x="0" y="0" width="512" height="512" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="108" fill="#05070B"/>
+  <rect x="10" y="10" width="492" height="492" rx="98" stroke="#94B3D6" stroke-opacity="0.16" stroke-width="2"/>
+  <circle cx="256" cy="256" r="218" fill="url(#voidGlow)"/>
+
+  <!-- Outer machined hexagonal microVM chassis -->
+  <polygon
+    points="256,66 420,161 420,351 256,446 92,351 92,161"
+    fill="url(#hexBody)"
+    stroke="url(#cyanRim)"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <!-- Inner specular bevel -->
+  <polygon
+    points="256,96 394,176 394,336 256,416 118,336 118,176"
+    fill="none"
+    stroke="#94B3D6"
+    stroke-opacity="0.18"
+    stroke-width="2"
+  />
+
+  <!-- CoW snapshot core & 3 diverging fork conduits -->
+  <g filter="url(#cyanBloom)">
+    <!-- Root ingress conduit -->
+    <path d="M 134 256 L 214 256" stroke="#00E5FF" stroke-width="14" stroke-linecap="round"/>
+
+    <!-- Upper CoW branch -->
+    <path d="M 234 242 L 300 176 L 364 176" stroke="#00E5FF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Middle CoW branch -->
+    <path d="M 248 256 L 372 256" stroke="#00E5FF" stroke-width="12" stroke-linecap="round"/>
+    <!-- Lower circuit-breaker branch -->
+    <path d="M 234 270 L 300 336 L 344 336" stroke="#00E5FF" stroke-opacity="0.55" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Central CoW Point diamond prism -->
+  <polygon
+    points="226,216 266,256 226,296 186,256"
+    fill="#05070B"
+    stroke="#F4F8FC"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+  <circle cx="226" cy="256" r="11" fill="#00E5FF"/>
+
+  <!-- Fork terminal nodes: 2 active cyan + 1 crimson hibernate breaker -->
+  <circle cx="368" cy="176" r="14" fill="#00E5FF"/>
+  <circle cx="376" cy="256" r="14" fill="#00E5FF"/>
+  <rect x="348" y="320" width="32" height="32" rx="8" fill="#05070B" stroke="#FF2E54" stroke-width="7"/>
+  <circle cx="364" cy="336" r="6" fill="#FF2E54"/>
+</svg>

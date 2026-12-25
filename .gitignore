@@ -16,5 +16,7 @@ dist-test/
 *.log
 .DS_Store
 
-# Large video masters
+# Large video masters & intermediate video build scratch
 *.1440p.mp4
+demo-youtube-1440p.mp4
+video/build/
