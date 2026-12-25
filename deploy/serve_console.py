@@ -19,7 +19,9 @@ import json
 import mimetypes
 import os
 import re
+import socket
 import socketserver
+import ssl
 import subprocess
 import threading
 import time
@@ -32,6 +34,8 @@ BENCH_OVH_PATH = os.environ.get("PULSE_BENCH_OVERHEAD", "/opt/virtax-pulse/BENCH
 SYNC_TOKEN = os.environ.get("PULSE_SYNC_TOKEN", "")
 ACTION_PIN = os.environ.get("PULSE_ACTION_PIN", "virtax-0119")
 LISTEN_PORT = int(os.environ.get("PULSE_CONSOLE_PORT", "8088"))
+TLS_CERT_PATH = os.environ.get("PULSE_TLS_CERT", "/etc/virtax-pulse/console.crt")
+TLS_KEY_PATH = os.environ.get("PULSE_TLS_KEY", "/etc/virtax-pulse/console.key")
 
 CACHE_TTL_SEC = 1.5
 MAX_BODY_BYTES = 4096
@@ -304,6 +308,23 @@ def _discover_targets() -> tuple[str | None, str | None]:
 class BoundedThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    ssl_ctx: ssl.SSLContext | None = None
+
+    def process_request_thread(self, request, client_address):
+        conn = request
+        try:
+            if self.ssl_ctx is not None:
+                prev_timeout = conn.gettimeout()
+                conn.settimeout(5.0)
+                first = conn.recv(1, socket.MSG_PEEK)
+                if first == b"\x16":
+                    conn = self.ssl_ctx.wrap_socket(conn, server_side=True)
+                conn.settimeout(prev_timeout)
+            self.finish_request(conn, client_address)
+        except Exception:
+            self.handle_error(conn, client_address)
+        finally:
+            self.shutdown_request(conn)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -518,4 +539,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     srv = BoundedThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
+    if os.path.isfile(TLS_CERT_PATH) and os.path.isfile(TLS_KEY_PATH):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(TLS_CERT_PATH, TLS_KEY_PATH)
+        srv.ssl_ctx = ctx
     srv.serve_forever()

@@ -73,8 +73,9 @@ Chapters:
 - [x] Verify `5` unique JITed eBPF programs (`0` duplicates), `9/9` `tcx` tap attachments with live counters, `0 B` `smaps_rollup` drift, and `n=20` A/B benchmark JSON committed
 - [x] Pass `18` automated tests (`7` TypeScript + `11` Rust) offline with zero secrets and clean-clone check
 - [x] Strip internal docs (`TASK_BRIEF.md`, `ARCHITECTURE_AND_9DAY_PLAN.md`) and personal paths from tracked files
-- [ ] Register team email at `https://virtax.dev/hackathon/#register`
+- [x] Register team email at `https://virtax.dev/hackathon/#register` (`VirtaxPulse`, receipt `You're in: virtax holiday hackathon`, `2026-12-25 09:24 UTC`)
 - [x] Star `https://github.com/boxd-sh/virtax` from your GitHub account (`AshunFeiyu`, verified `HTTP 204`)
 - [ ] Join `#virtax-hackathon` on the boxd Discord (`https://discord.gg/ka46ermEUB`)
 - [x] Upload `demo-youtube-1440p.mp4` to YouTube (`Unlisted`): `https://www.youtube.com/watch?v=8XMZbSnPJ1g`
+- [x] Submit entry at `https://virtax.dev/hackathon/submit/` (receipt `We got your hackathon entry`, `2026-12-25 09:52 UTC`, `Demo: https://45.77.139.14:8088/`)
 - [ ] Keep Vultr Amsterdam `45.77.139.14` online throughout judging (`2027-01-03` onward)
